@@ -1,6 +1,7 @@
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -17,6 +18,8 @@ class Settings(BaseSettings):
     max_upload_mb: int = 2048
     max_line_chars: int = 42
     font_name: str = "Arial"
+    admin: str = ""
+    password: SecretStr | None = None
 
 
 @lru_cache

@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from app.config import Settings
 from app.main import create_app
+from tests.auth_helpers import login
 
 PROMPTS: list[str] = []
 
@@ -64,6 +65,7 @@ def test_llama_backend_end_to_end(data_dir, media, monkeypatch, backend):
         monkeypatch.setenv("LLM_BASE_URL", f"http://127.0.0.1:{port}/v1")
         app = create_app(Settings(), start_worker=False)
         with TestClient(app) as c:
+            login(c)
             c.post("/api/glossary", json={"zh": "大家", "vi": "mọi người"})
             with open(media["sample"], "rb") as f:
                 jid = c.post("/api/jobs", files={"file": ("a.mp4", f, "video/mp4")}).json()["id"]

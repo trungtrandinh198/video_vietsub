@@ -18,6 +18,7 @@ from app.pipeline.translate.base import TranslationContext
 from app.pipeline.translate.fake import FakeTranslator
 from app.pipeline.types import Segment
 from app.schemas import SpeakerTurn
+from tests.auth_helpers import login
 
 
 @pytest.fixture
@@ -25,6 +26,7 @@ def ctx(data_dir):
     settings = Settings()
     app = create_app(settings, start_worker=False)
     with TestClient(app) as c:
+        login(c)
         yield c, app.state.worker, settings
 
 
@@ -583,6 +585,7 @@ def test_too_large(data_dir, media, monkeypatch):
     reset_settings_cache()
     app = create_app(Settings(), start_worker=False)
     with TestClient(app) as c:
+        login(c)
         assert upload(c, media["sample"]).status_code == 413
 
 
@@ -605,6 +608,7 @@ def test_a4_retry_skips_asr(data_dir, media):
 
     app = create_app(Settings(), start_worker=False, asr=CountASR(), translator=FailOnce())
     with TestClient(app) as c:
+        login(c)
         w = app.state.worker
         jid = upload(c, media["sample"]).json()["id"]
         drain(w)
@@ -668,6 +672,7 @@ def test_health(ctx):
 def test_background_worker_thread(data_dir, media):
     app = create_app(Settings(), start_worker=True)
     with TestClient(app) as c:
+        login(c)
         jid = upload(c, media["sample"]).json()["id"]
         for _ in range(100):
             if c.get(f"/api/jobs/{jid}").json()["status"] == "review":
@@ -682,6 +687,7 @@ def test_spa_fallback(data_dir, tmp_path):
     (web / "index.html").write_text("<html>app</html>", encoding="utf-8")
     app = create_app(Settings(), start_worker=False, web_dir=web)
     with TestClient(app) as c:
+        login(c)
         assert "app" in c.get("/jobs/abc").text
         assert c.get("/").status_code == 200
         r = c.get("/api/jobs/nope")

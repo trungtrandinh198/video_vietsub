@@ -1,13 +1,14 @@
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from .api import glossary, health, jobs, model_settings, segments
+from .api import auth, glossary, health, jobs, model_settings, segments
+from .api.auth import get_current_user, initialize_default_account
 from .config import Settings, get_settings
 from .db import Database
 from .errors import AppError
@@ -37,6 +38,7 @@ def create_app(
 ) -> FastAPI:
     settings = settings or get_settings()
     db = Database(settings.database_url)
+    initialize_default_account(db, settings)
     model_manager = ModelManager(settings)
     worker = Worker(db, settings, asr or make_asr(settings), translator or make_translator(settings), model_manager)
 
@@ -70,8 +72,10 @@ def create_app(
     async def _http(_: Request, e: StarletteHTTPException):
         return _err(e.status_code, "HTTP_ERROR", str(e.detail))
 
-    for r in (health.router, jobs.router, segments.router, glossary.router, model_settings.router):
-        app.include_router(r, prefix="/api")
+    app.include_router(auth.router, prefix="/api")
+    app.include_router(health.router, prefix="/api")
+    for r in (jobs.router, segments.router, glossary.router, model_settings.router):
+        app.include_router(r, prefix="/api", dependencies=[Depends(get_current_user)])
 
     dist = web_dir or Path(__file__).resolve().parents[2] / "frontend" / "dist"
     if dist.exists():

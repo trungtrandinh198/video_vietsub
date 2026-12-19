@@ -75,6 +75,7 @@ export type ModelSettings = {
   entries: LocalModel[]; platform: string; architecture: string; ocr_available: boolean;
   progress: { id: string; message: string; done: number | null; total: number | null } | null;
 };
+export type AuthUser = { username: string };
 
 export const DEFAULT_OPTIONS: Options = { mask: { enabled: false, y: 0.83, height: 0.15 }, font_size: 20 };
 export const DEFAULT_SUBTITLE_BOTTOM_PCT = 4;
@@ -88,7 +89,7 @@ export class ApiError extends Error {
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(`/api${path}`, init);
+    res = await fetch(`/api${path}`, { ...init, credentials: "same-origin" });
   } catch {
     throw new ApiError("NETWORK", "Không kết nối được máy chủ.", 0);
   }
@@ -113,6 +114,10 @@ const json = (method: string, body: unknown): RequestInit => ({
 });
 
 export const api = {
+  getCurrentUser: () => request<AuthUser>("/auth/me"),
+  login: (username: string, password: string) =>
+    request<AuthUser>("/auth/login", json("POST", { username, password })),
+  logout: () => request<void>("/auth/logout", { method: "POST" }),
   getModelSettings: () => request<ModelSettings>("/model-settings"),
   installModel: (value: string) => request<{ message: string }>("/model-settings/install", json("POST", { value })),
   testModel: (value: string) => request<{ message: string }>("/model-settings/test", json("POST", { value })),
