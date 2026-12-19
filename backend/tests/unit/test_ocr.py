@@ -1,3 +1,11 @@
+import io
+import json
+import subprocess
+
+import pytest
+
+from app.errors import AppError
+from app.pipeline import ocr, tesseract_ocr
 from app.pipeline.ocr import Box, Detection, merge_detections
 
 
@@ -62,3 +70,64 @@ def test_long_line_variants_are_merged_across_a_few_missed_samples():
         [Detection(a, box), None, None, Detection(b, box), Detection(a, box), None, None, Detection(a, box)], 1600,
     )
     assert [(s.zh, s.start_ms, s.end_ms) for s in segments] == [(a, 0, 1600)]
+
+
+def test_windows_requires_tesseract_and_chinese_data(monkeypatch, tmp_path):
+    monkeypatch.setattr(ocr.shutil, "which", lambda _: None)
+    monkeypatch.setenv("ProgramFiles", str(tmp_path))
+    with pytest.raises(AppError, match="cần Tesseract OCR") as error:
+        ocr._windows_ocr_command()
+    assert error.value.code == "OCR_UNAVAILABLE"
+
+    monkeypatch.setattr(ocr.shutil, "which", lambda _: "tesseract")
+    monkeypatch.setattr(
+        ocr.subprocess, "run",
+        lambda *args, **kwargs: subprocess.CompletedProcess(args[0], 0, "List of languages:\neng\n", ""),
+    )
+    with pytest.raises(AppError, match="chưa có dữ liệu tiếng Trung"):
+        ocr._windows_ocr_command()
+
+
+def test_windows_uses_available_chinese_languages(monkeypatch):
+    monkeypatch.setattr(ocr.shutil, "which", lambda _: "tesseract")
+    monkeypatch.setattr(
+        ocr.subprocess, "run",
+        lambda *args, **kwargs: subprocess.CompletedProcess(args[0], 0, "Languages:\nchi_sim\nchi_tra\n", ""),
+    )
+    assert ocr._windows_ocr_command()[-2:] == ["tesseract", "chi_sim+chi_tra"]
+
+
+def test_tesseract_worker_crops_frames_and_maps_grouped_lines(monkeypatch):
+    tsv = (
+        "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n"
+        "5\t1\t1\t1\t1\t1\t2\t1\t2\t2\t90\t你好\n"
+        "5\t1\t1\t1\t1\t2\t5\t1\t3\t2\t80\t世界\n"
+        "5\t1\t1\t1\t2\t1\t1\t0\t1\t1\t20\t错\n"
+    ).encode()
+    calls = []
+
+    def run(command, *, input, **kwargs):
+        calls.append((command, input))
+        return subprocess.CompletedProcess(command, 0, tsv, b"")
+
+    monkeypatch.setattr(tesseract_ocr.subprocess, "run", run)
+    pixels = bytes(range(120))
+    frame = b"P6\n10 4\n255\n" + pixels
+    output = io.BytesIO()
+    tesseract_ocr.main("tesseract", "chi_sim", io.BytesIO(frame + frame), output)
+
+    assert len(calls) == 2
+    assert calls[0][1] == b"P6\n10 2\n255\n" + pixels[60:]
+    assert [json.loads(row) for row in output.getvalue().splitlines()] == [[{
+        "text": "你好世界", "x": 0.2, "y": 0.75, "width": 0.6, "height": 0.5,
+    }]] * 2
+
+
+def test_tesseract_worker_rejects_truncated_frames():
+    with pytest.raises(ValueError, match="thiếu dữ liệu"):
+        list(tesseract_ocr.read_frames(io.BytesIO(b"P6\n2 2\n255\n" + b"\x00" * 11)))
+
+
+def test_tesseract_worker_rejects_invalid_tsv():
+    with pytest.raises(ValueError, match="TSV không hợp lệ"):
+        tesseract_ocr.parse_tsv("你好世界".encode(), 640, 360)

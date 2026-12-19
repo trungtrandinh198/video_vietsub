@@ -110,7 +110,7 @@ Trên Mac, khởi động bằng `./start.sh --models`, rồi vào **Cài đặt
 
 - Whisper lưu tại `backend/data/models`; Ollama do script khởi động dùng `backend/data/models/ollama`; VieNeu Turbo dùng `backend/data/models/vieneu`.
 - Ô tên/link nhận tên model hoặc link `https://ollama.com/library/...` **có trong danh mục**, không tải từ URL tùy ý. Chưa hỗ trợ gói GGUF/Hugging Face tùy ý, Ollama máy khác hoặc VieNeu Nano.
-- Trên máy không dùng launcher Mac, chuẩn bị `whisper-cli`, `uv` và Ollama riêng. Chạy Ollama local ở host/cổng tương ứng với `LLM_BASE_URL`, đặt `OLLAMA_MODELS` vào thư mục dự án như cấu hình thủ công ở trên. Apple Vision không chạy trên Windows/Linux.
+- Trên máy không dùng launcher Mac, chuẩn bị `whisper-cli`, `uv` và Ollama riêng. Chạy Ollama local ở host/cổng tương ứng với `LLM_BASE_URL`, đặt `OLLAMA_MODELS` vào thư mục dự án như cấu hình thủ công ở trên. OCR trên Windows dùng Tesseract thay cho Apple Vision; Linux chưa hỗ trợ OCR.
 - Mặc định được lưu trong cơ sở dữ liệu và chỉ áp dụng cho video tải lên sau. Video đã tải giữ lựa chọn của nó; các bước nhận dạng/dịch/xuất đã ghi sẽ hiện model trong **Chi tiết video**. Có thể gỡ model phụ không còn dùng; các model dự phòng của launcher không gỡ bằng giao diện. Không xóa phụ đề hoặc MP4 khi gỡ model. Nếu mở lại công việc cũ để xử lý bằng model đã gỡ, hãy cài lại model đó.
 
 ## Chỉnh vị trí phụ đề
@@ -158,11 +158,19 @@ VieNeu-TTS v3 Turbo chạy tại máy bằng ONNX trên CPU. `./start.sh --model
 
 Nếu cột **Tiếng Việt** còn chữ Hán, ứng dụng báo số dòng trước khi chạy model. Sửa các dòng đó rồi xuất lại; có thể để trống nếu không cần đọc. Dòng chỉ có dấu câu hoặc biểu tượng (ví dụ `…` hoặc `🎵`) không tạo lời đọc.
 
-## So sánh lời thoại với chữ trên video (macOS)
+## So sánh lời thoại với chữ trên video (macOS và Windows)
 
-Khởi động bằng `./start.sh --models`. Khi tải video mới, chọn **Nghe lời thoại**, **Chỉ đọc chữ phụ đề trên video**, hoặc **Lấy cả lời thoại và chữ trên video**. Chế độ lấy cả hai dừng để bạn xem hai bản tiếng Trung và chọn bản cần dịch.
+Khởi động ứng dụng theo hướng dẫn cho hệ điều hành ở trên. Khi tải video mới, chọn **Nghe lời thoại**, **Chỉ đọc chữ phụ đề trên video**, hoặc **Lấy cả lời thoại và chữ trên video**. Chế độ lấy cả hai dừng để bạn xem hai bản tiếng Trung và chọn bản cần dịch.
 
-OCR dùng Apple Vision qua Swift (cần Xcode Command Line Tools, cài bằng `xcode-select --install` nếu thiếu). OCR lấy mẫu 5 lần/giây ở nửa dưới khung hình, nên hiệu quả nhất khi chữ rõ và không lẫn với bảng hiệu hoặc chữ đồ họa.
+Trên macOS, OCR dùng Apple Vision qua Swift (cần Xcode Command Line Tools, cài bằng `xcode-select --install` nếu thiếu). Trên Windows, cài [Tesseract OCR](https://github.com/UB-Mannheim/tesseract/wiki) và chọn dữ liệu tiếng Trung giản thể (`chi_sim`) và/hoặc phồn thể (`chi_tra`) trong bộ cài. Nếu đã cài thiếu, có thể tải [chi_sim.traineddata](https://github.com/tesseract-ocr/tessdata_fast/raw/main/chi_sim.traineddata) và [chi_tra.traineddata](https://github.com/tesseract-ocr/tessdata_fast/raw/main/chi_tra.traineddata) vào thư mục `tessdata` của Tesseract, thường là `C:\Program Files\Tesseract-OCR\tessdata`. Kiểm tra bằng PowerShell:
+
+```powershell
+& "C:\Program Files\Tesseract-OCR\tesseract.exe" --list-langs
+```
+
+Danh sách cần có ít nhất `chi_sim` hoặc `chi_tra`. Nếu cài ở nơi khác, thêm thư mục chứa `tesseract.exe` vào `PATH`. Khởi động lại ứng dụng rồi thử lại công việc. Tesseract chạy cục bộ và có thể chậm hơn thời lượng video.
+
+OCR lấy mẫu 5 lần/giây ở nửa dưới khung hình, nên hiệu quả nhất khi chữ rõ và không lẫn với bảng hiệu hoặc chữ đồ họa.
 Nếu cùng một câu xuất hiện ở hai phía của một mẫu bị bỏ sót (0,2 giây), ứng dụng gộp thành một dòng trước khi dịch. Các dòng OCR liền nhau giống nhau từ 50% trở lên (do OCR đọc thiếu hoặc sai vài chữ) được gộp thành một dòng; ứng dụng dịch một lần bằng bản giống các bản còn lại nhất. Câu rất ngắn (dưới 4 chữ Hán) chỉ gộp khi trùng hoàn toàn. Công việc đã dịch giữ nguyên dữ liệu; tải lại video và chọn nguồn OCR để áp dụng cách gộp mới.
 
 Với bản OCR, **Cách chèn phụ đề** cho phép xem trước và xuất MP4 theo vị trí chữ đã dò (che chữ gốc bằng nền đen), hoặc **Chèn bình thường** ở vị trí cố định đã chỉnh bằng thanh trượt. Nếu một đoạn đã có bản dịch nhưng không có tọa độ OCR, phụ đề đoạn đó dùng vị trí cố định. Chế độ chèn bình thường không tự che chữ gốc theo OCR; có thể dùng vùng làm mờ cố định đã chọn khi tải video.

@@ -1,5 +1,7 @@
 import json
+import os
 import re
+import shutil
 import subprocess
 import sys
 from collections.abc import Iterable
@@ -132,9 +134,45 @@ def _read_detection(row: bytes) -> Detection | None:
     ])
 
 
+def _windows_ocr_command() -> list[str]:
+    executable = shutil.which("tesseract")
+    if not executable:
+        default = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Tesseract-OCR" / "tesseract.exe"
+        if default.is_file():
+            executable = str(default)
+    if not executable:
+        raise AppError(
+            "OCR_UNAVAILABLE",
+            "OCR trên Windows cần Tesseract OCR. Hãy cài Tesseract và dữ liệu tiếng Trung theo README.",
+            422,
+        )
+    try:
+        result = subprocess.run(
+            [executable, "--list-langs"], capture_output=True, text=True, encoding="utf-8",
+            errors="replace", timeout=30, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise AppError("OCR_UNAVAILABLE", "Không thể chạy Tesseract OCR. Hãy kiểm tra cài đặt.", 422) from e
+    if result.returncode:
+        raise AppError("OCR_UNAVAILABLE", "Không thể đọc danh sách ngôn ngữ Tesseract OCR.", 422)
+    available = set(result.stdout.splitlines())
+    languages = [lang for lang in ("chi_sim", "chi_tra") if lang in available]
+    if not languages:
+        raise AppError(
+            "OCR_UNAVAILABLE",
+            "Tesseract chưa có dữ liệu tiếng Trung (chi_sim hoặc chi_tra). Hãy cài theo README.",
+            422,
+        )
+    return [sys.executable, str(Path(__file__).with_name("tesseract_ocr.py")), executable, "+".join(languages)]
+
+
 def scan(src: Path, duration_ms: int, *, allow_empty: bool = False) -> tuple[list[Segment], list[tuple[int, int, Box]]]:
-    if sys.platform != "darwin":
-        raise AppError("OCR_UNAVAILABLE", "OCR phụ đề hiện chỉ hỗ trợ macOS.", 422)
+    if sys.platform == "darwin":
+        ocr_command = ["swift", str(Path(__file__).with_name("vision_ocr.swift"))]
+    elif sys.platform == "win32":
+        ocr_command = _windows_ocr_command()
+    else:
+        raise AppError("OCR_UNAVAILABLE", "OCR phụ đề hiện hỗ trợ macOS và Windows.", 422)
 
     command = ["ffmpeg", "-nostdin", "-v", "error", "-i", str(src), "-map", "0:v:0",
                "-vf", f"fps={FPS}:start_time=0:round=up,scale=w='min(iw,1280)':h=-1",
@@ -144,7 +182,7 @@ def scan(src: Path, duration_ms: int, *, allow_empty: bool = False) -> tuple[lis
             with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=ffmpeg_errors) as frames:
                 try:
                     assert frames.stdout is not None
-                    with subprocess.Popen(["swift", str(Path(__file__).with_name("vision_ocr.swift"))],
+                    with subprocess.Popen(ocr_command,
                                           stdin=frames.stdout, stdout=result, stderr=vision_errors) as vision:
                         frames.stdout.close()
                         vision_code = vision.wait()
@@ -158,7 +196,9 @@ def scan(src: Path, duration_ms: int, *, allow_empty: bool = False) -> tuple[lis
             result.seek(0)
             segments, positions = merge_detections(map(_read_detection, result), duration_ms)
     except FileNotFoundError as e:
-        raise AppError("OCR_UNAVAILABLE", "OCR cần FFmpeg và Swift (Xcode Command Line Tools).", 500) from e
+        message = ("OCR cần FFmpeg và Swift (Xcode Command Line Tools)." if sys.platform == "darwin"
+                   else "OCR cần FFmpeg và Tesseract OCR.")
+        raise AppError("OCR_UNAVAILABLE", message, 500) from e
 
     if not segments and not allow_empty:
         raise AppError("NO_SUBTITLES", "Không tìm thấy phụ đề tiếng Trung ở nửa dưới video.", 422)
