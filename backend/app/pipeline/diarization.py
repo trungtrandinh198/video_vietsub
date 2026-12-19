@@ -5,7 +5,7 @@ import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from pydantic import TypeAdapter, ValidationError
+from pydantic import SecretStr, TypeAdapter, ValidationError
 
 from ..errors import AppError
 from ..schemas import SpeakerTurn
@@ -14,7 +14,7 @@ from . import audio
 log = logging.getLogger(__name__)
 
 
-def analyze(src: Path) -> list[SpeakerTurn]:
+def analyze(src: Path, *, hf_token: SecretStr | None = None) -> list[SpeakerTurn]:
     project = Path(__file__).resolve().parents[2]
     cache = project / "data" / "models" / "pyannote"
     env = {
@@ -25,6 +25,8 @@ def analyze(src: Path) -> list[SpeakerTurn]:
         "HF_HUB_DISABLE_TELEMETRY": "1",
         "PYANNOTE_METRICS_ENABLED": "0",
     }
+    if hf_token is not None:
+        env["HF_TOKEN"] = hf_token.get_secret_value()
     with TemporaryDirectory(prefix="speaker-") as tmp:
         work = Path(tmp)
         wav, output = work / "audio.wav", work / "speakers.json"
@@ -45,10 +47,28 @@ def analyze(src: Path) -> list[SpeakerTurn]:
             markers = [line for line in result.stderr.splitlines()
                        if line in {"DIARIZATION_STAGE:model", "DIARIZATION_STAGE:analysis"}]
             stage = markers[-1].split(":")[1] if markers else "environment"
-            log.error("Speaker diarization failed at stage: %s", stage)
+            error_markers = {
+                "DIARIZATION_ERROR:access": "access",
+                "DIARIZATION_ERROR:network": "network",
+                "DIARIZATION_ERROR:rate_limit": "rate_limit",
+                "DIARIZATION_ERROR:storage": "storage",
+                "DIARIZATION_ERROR:other": "other",
+            }
+            categories = [error_markers[line] for line in result.stderr.splitlines() if line in error_markers]
+            category = categories[-1] if categories else "other"
+            log.error("Speaker diarization failed at stage: %s (category: %s)", stage, category)
             if stage == "model":
-                message = ("Không tải được pyannote. Hãy chấp nhận điều kiện model trên Hugging Face, "
-                           "đăng nhập hoặc cấu hình HF_TOKEN, rồi kiểm tra kết nối mạng.")
+                messages = {
+                    "access": ("Không có quyền tải pyannote. Hãy chấp nhận điều kiện model trên Hugging Face, "
+                               "rồi đăng nhập hoặc kiểm tra HF_TOKEN theo README."),
+                    "network": ("Không tải được pyannote do kết nối, dịch vụ Hugging Face "
+                                "hoặc model chưa có trong cache. Hãy kiểm tra mạng và thử lại."),
+                    "rate_limit": "Hugging Face đang giới hạn yêu cầu. Hãy đợi rồi thử lại.",
+                    "storage": "Không đủ dung lượng để tải pyannote. Hãy giải phóng dung lượng rồi thử lại.",
+                    "other": ("Không khởi tạo được model pyannote; chưa xác định được nguyên nhân. "
+                              "Hãy kiểm tra môi trường, mạng và hướng dẫn trong README."),
+                }
+                message = messages[category]
             elif stage == "analysis":
                 message = "Model không phân tích được âm thanh. Hãy kiểm tra môi trường pyannote và thử lại."
             else:

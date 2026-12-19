@@ -40,7 +40,7 @@ def speaker_suggestions(job_id: str, request: Request, db: Session = Depends(get
         except FileNotFoundError as exc:
             raise AppError("NO_VIDEO", "Không tìm thấy video gốc.", 404) from exc
         db.rollback()
-        return diarization.analyze(src)
+        return diarization.analyze(src, hf_token=request.app.state.settings.hf_token)
     finally:
         worker.model_execution.release()
 

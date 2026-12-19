@@ -136,13 +136,23 @@ Sau khi dịch, chọn **Giọng lồng tiếng** trong trang duyệt (có giọ
 
 ### Gợi ý người nói tự động
 
-Tính năng tùy chọn này dùng [pyannote Community-1](https://huggingface.co/pyannote/speaker-diarization-community-1) trên CPU, độc lập với Whisper và VieNeu. Lần đầu cần mạng, tài khoản Hugging Face, chấp nhận điều kiện tại trang model và đăng nhập. Trên macOS/Linux, tại thư mục gốc dự án (cần `uv`/`uvx`), chạy:
+Tính năng tùy chọn này dùng [pyannote Community-1](https://huggingface.co/pyannote/speaker-diarization-community-1) trên CPU, độc lập với Whisper và VieNeu. Lần đầu cần mạng, tài khoản Hugging Face và chấp nhận điều kiện tại trang model bằng chính tài khoản đó. Tạo [token có quyền đọc model gated](https://huggingface.co/settings/tokens), rồi đăng nhập tại thư mục gốc dự án (cần `uv`/`uvx`).
+
+Trên macOS/Linux:
 
 ```sh
 HF_HOME="$PWD/backend/data/models/pyannote" uvx --from huggingface-hub hf auth login
 ```
 
-Nhập token trong lời nhắc riêng của công cụ, không gửi token trong chat. Token được lưu cục bộ trong thư mục trên (đã được Git bỏ qua); bảo vệ thư mục này và không chia sẻ nó. Có thể thay bằng thiết lập `HF_TOKEN` trong môi trường chạy ứng dụng. Khởi động lại ứng dụng nếu vừa thay đổi biến môi trường. Model được lưu ở `backend/data/models/pyannote`, còn môi trường Python 3.12 và thư viện do `uv` quản lý; lần đầu tải có thể mất thời gian và dung lượng. Sau khi đã tải đủ, có thể chạy offline khi môi trường và model còn trong cache.
+Trên Windows PowerShell:
+
+```powershell
+$env:HF_HOME = Join-Path (Get-Location) "backend\data\models\pyannote"
+uvx --from huggingface-hub hf auth login
+Remove-Item Env:HF_HOME
+```
+
+Nhập token trong lời nhắc riêng của công cụ, không gửi token trong chat. Token được lưu cục bộ trong thư mục trên (đã được Git bỏ qua); bảo vệ thư mục này và không chia sẻ nó. Thay vì đăng nhập, có thể đặt `HF_TOKEN` trong `backend/.env` hoặc trong môi trường chạy ứng dụng. Biến môi trường được ưu tiên hơn `.env`, và `HF_TOKEN` được ưu tiên hơn token đã đăng nhập: nếu token cũ sai, hãy sửa hoặc xóa nó. Không đưa token vào mã nguồn hay chia sẻ tệp cấu hình. Khởi động lại ứng dụng sau khi thay đổi cấu hình. Model được lưu ở `backend/data/models/pyannote`, còn môi trường Python 3.12 và thư viện do `uv` quản lý; lần đầu tải có thể mất thời gian và dung lượng. Sau khi đã tải đủ, có thể chạy offline khi môi trường và model còn trong cache.
 
 Trong trình chỉnh sửa bấm **Tự nhận diện người nói** và giữ trang mở. Quá trình xử lý âm thanh tại máy, không gửi video hoặc âm thanh lên dịch vụ; telemetry của pyannote và Hugging Face được tắt. Ứng dụng ghép các đoạn nói với thời gian phụ đề và cho xem các nhóm trước khi bấm **Áp dụng gợi ý**. Có thể gán nhóm vào nhân vật sẵn có hoặc tạo nhân vật mới, sau đó sửa từng dòng và bấm **Lưu**. Dòng đã phân vai hoặc bị loại không bị ghi đè; dòng thiếu âm thanh, nói chồng hoặc khớp không rõ được để lại chọn thủ công. Giọng mới chỉ được chọn theo thứ tự, không phải dự đoán giới tính. OCR không có lời thoại tương ứng, nhạc lớn hoặc tiếng nói ngắn có thể khiến kết quả kém chính xác. Chỉ chạy một tác vụ model tại một thời điểm; phân tích có thể mất nhiều phút và tiếp tục ở máy chủ nếu đóng trang.
 
