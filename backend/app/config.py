@@ -15,6 +15,7 @@ class Settings(BaseSettings):
     whisper_model_path: Path = Path("./data/models/ggml-small.bin")
     translate_backend: str = "fake"
     llm_base_url: str = "http://127.0.0.1:8081/v1"
+    hf_token: SecretStr | None = None
     max_upload_mb: int = 2048
     max_line_chars: int = 42
     font_name: str = "Arial"

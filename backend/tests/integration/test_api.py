@@ -5,6 +5,7 @@ import wave
 
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import SecretStr
 from sqlalchemy import delete, select
 
 from app.config import Settings
@@ -176,21 +177,23 @@ def test_character_voices_are_saved_and_used_per_line(ctx, media, monkeypatch):
 
 
 def test_speaker_suggestions_do_not_change_saved_subtitles(ctx, media, monkeypatch):
-    c, worker, _ = ctx
+    c, worker, settings = ctx
+    settings.hf_token = SecretStr("test-secret")
     jid = upload(c, media["sample"]).json()["id"]
     url = f"/api/jobs/{jid}"
     assert c.post(f"{url}/speaker-suggestions").status_code == 409
     drain(worker)
     original = c.get(f"{url}/segments").json()
     seen = []
-    monkeypatch.setattr(diarization, "analyze", lambda src: seen.append(src) or [
+    monkeypatch.setattr(diarization, "analyze", lambda src, *, hf_token: seen.append((src, hf_token)) or [
         SpeakerTurn(speaker="SPEAKER_00", start_ms=100, end_ms=800),
         SpeakerTurn(speaker="SPEAKER_01", start_ms=1000, end_ms=1800),
     ])
     response = c.post(f"{url}/speaker-suggestions")
     assert response.status_code == 200
     assert [turn["speaker"] for turn in response.json()] == ["SPEAKER_00", "SPEAKER_01"]
-    assert seen[0].name == "input.mp4"
+    assert seen[0][0].name == "input.mp4"
+    assert seen[0][1].get_secret_value() == "test-secret"
     assert c.get(f"{url}/segments").json() == original
     assert "dub_characters" not in c.get(url).json()["options"]
     with worker.model_execution:
