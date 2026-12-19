@@ -88,13 +88,24 @@ def test_windows_requires_tesseract_and_chinese_data(monkeypatch, tmp_path):
         ocr._windows_ocr_command()
 
 
-def test_windows_uses_available_chinese_languages(monkeypatch):
+def test_windows_finds_user_chinese_data_when_prefix_is_not_inherited(monkeypatch, tmp_path):
+    data_dir = tmp_path / "Tesseract-OCR" / "tessdata"
+    data_dir.mkdir(parents=True)
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.delenv("TESSDATA_PREFIX", raising=False)
     monkeypatch.setattr(ocr.shutil, "which", lambda _: "tesseract")
+
+    def list_languages(args, **kwargs):
+        assert kwargs["env"]["TESSDATA_PREFIX"] == str(data_dir)
+        return subprocess.CompletedProcess(args[0], 0, "Languages:\nchi_sim\nchi_tra\n", "")
+
     monkeypatch.setattr(
         ocr.subprocess, "run",
-        lambda *args, **kwargs: subprocess.CompletedProcess(args[0], 0, "Languages:\nchi_sim\nchi_tra\n", ""),
+        list_languages,
     )
-    assert ocr._windows_ocr_command()[-2:] == ["tesseract", "chi_sim+chi_tra"]
+    command, env = ocr._windows_ocr_command()
+    assert command[-2:] == ["tesseract", "chi_sim+chi_tra"]
+    assert env["TESSDATA_PREFIX"] == str(data_dir)
 
 
 def test_tesseract_worker_crops_frames_and_maps_grouped_lines(monkeypatch):
