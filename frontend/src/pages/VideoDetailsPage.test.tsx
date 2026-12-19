@@ -26,6 +26,7 @@ test("tìm và lọc video, mở chi tiết rồi xem nội dung OCR đã lưu",
   const getTranscript = vi.spyOn(api, "getTranscript").mockResolvedValue([
     { idx: 0, start_ms: 0, end_ms: 1000, zh: "文字", vi: "", edited: false },
   ]);
+  vi.spyOn(api, "getCurrentUser").mockResolvedValue({ username: "test-admin" });
   render(<MemoryRouter initialEntries={["/jobs"]}><App /></MemoryRouter>);
   await screen.findByText("Du-lich.mp4");
   await userEvent.type(screen.getByRole("searchbox", { name: "Tìm theo tên video" }), "nau-an");

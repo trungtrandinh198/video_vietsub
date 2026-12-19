@@ -6,6 +6,7 @@ from app.config import Settings
 from app.main import create_app
 from app.model_manager import CATALOG
 from app.pipeline.translate.llama_backend import OllamaTranslator
+from tests.auth_helpers import login
 
 QWEN = CATALOG["qwen-1.5b"]
 
@@ -31,6 +32,8 @@ def test_install_test_and_activate_preserve_already_queued_video(data_dir, media
                                   client=httpx.Client(transport=httpx.MockTransport(generate)))
     monkeypatch.setattr(manager, "translator", lambda model: translator if model == QWEN else pytest.fail(str(model)))
     with translator.client, TestClient(app) as c:
+        login(c)
+
         def upload():
             return c.post("/api/jobs", files={"file": ("sample.mp4", media["sample"].read_bytes(), "video/mp4")}).json()
 
@@ -58,5 +61,6 @@ def test_install_test_and_activate_preserve_already_queued_video(data_dir, media
     restarted = create_app(settings, start_worker=False)
     monkeypatch.setattr(restarted.state.model_manager, "tags", lambda: (installed, None))
     with TestClient(restarted) as client:
+        login(client)
         row = next(m for m in client.get("/api/model-settings").json()["entries"] if m["id"] == QWEN.id)
         assert row["active"] and row["installed"] and "Dịch bằng Qwen" in row["check"]

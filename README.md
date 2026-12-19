@@ -31,6 +31,8 @@ Sao chép `backend/.env.example` thành `backend/.env`, sau đó cập nhật m�
 DATABASE_URL=mysql+pymysql://video_sub:change-this-password@127.0.0.1:3306/video_sub
 ```
 
+Đặt `ADMIN` và `PASSWORD` trong `backend/.env` để tạo tài khoản đăng nhập mặc định khi database chưa có tài khoản nào. Tài khoản chỉ được tạo một lần; đổi các biến này sau đó không đặt lại mật khẩu đã lưu. Mật khẩu được lưu dưới dạng băm, không lưu nguyên văn. Dùng mật khẩu riêng, tối thiểu 8 ký tự (khuyến nghị từ 12 ký tự trở lên).
+
 Backend tự tạo bảng khi khởi động. Dữ liệu SQLite cũ không được tự động chuyển đổi.
 
 ## Khởi động bằng một lệnh (macOS/Linux)
@@ -51,7 +53,7 @@ Cài Python 3.11+, Node.js LTS, FFmpeg và MySQL 8+, tạo database `video_sub`,
 powershell -ExecutionPolicy Bypass -File .\start.ps1
 ```
 
-Launcher tạo môi trường Python, cài dependencies còn thiếu, build frontend và chạy ứng dụng trên `0.0.0.0:8000`. Các lần sau chạy lại cùng lệnh; dừng bằng `Ctrl+C`. `-ExecutionPolicy Bypass` chỉ áp dụng cho tiến trình PowerShell đó.
+Launcher tạo môi trường Python, cài dependencies còn thiếu, build frontend và hỏi có cài/dùng model thật không. Trả lời `Y` để kiểm tra và chỉ tải các model còn thiếu (Whisper Small và TranslateGemma 4B); cần cài sẵn `whisper-cli` và Ollama. Trả lời `N` để dùng backend trong `backend/.env`. Ollama do launcher tự chạy trên cổng nội bộ 8081 và được dừng cùng ứng dụng. Các lần sau chạy lại cùng lệnh; dừng bằng `Ctrl+C`. `-ExecutionPolicy Bypass` chỉ áp dụng cho tiến trình PowerShell đó.
 
 ### Model thật trên Mac Apple Silicon (khuyến nghị cho M1 16 GB)
 

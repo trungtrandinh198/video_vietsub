@@ -19,6 +19,8 @@ class Settings(BaseSettings):
     max_upload_mb: int = 2048
     max_line_chars: int = 42
     font_name: str = "Arial"
+    admin: str = ""
+    password: SecretStr | None = None
 
 
 @lru_cache

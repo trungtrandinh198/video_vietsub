@@ -3,6 +3,7 @@ import subprocess
 import pytest
 
 from app.config import reset_settings_cache
+from tests.auth_helpers import TEST_PASSWORD, TEST_USERNAME
 
 
 @pytest.fixture(scope="session")
@@ -26,6 +27,8 @@ def data_dir(tmp_path, monkeypatch):
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{d / 'app.db'}")
     monkeypatch.setenv("ASR_BACKEND", "fake")
     monkeypatch.setenv("TRANSLATE_BACKEND", "fake")
+    monkeypatch.setenv("ADMIN", TEST_USERNAME)
+    monkeypatch.setenv("PASSWORD", TEST_PASSWORD)
     reset_settings_cache()
     yield d
     reset_settings_cache()
