@@ -1,0 +1,2 @@
+# Cài torch/torchaudio theo https://pytorch.org/get-started/locally/ trước
+funasr
