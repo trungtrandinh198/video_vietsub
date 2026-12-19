@@ -211,6 +211,44 @@ test("đổi giọng nhân vật nhắc tạo lại và xóa nhân vật trả d
   expect(save).toHaveBeenCalledWith("clip", [{ ...line, dub_character: null }], []);
 });
 
+test("duyệt gợi ý người nói, giữ phân vai cũ và chỉ gán những dòng khớp rõ", async () => {
+  const character = { id: "c1", name: "Vai cũ", voice: "Thiện Minh" };
+  const ready: Job = { ...job, options: { ...job.options, dub_characters: [character] },
+    default_dub_voice: "Thiện Minh", dub_voices: { "Thiện Minh": "Nam", "Ngọc Trân": "Nữ" } };
+  const lines = [
+    { idx: 0, start_ms: 0, end_ms: 1000, zh: "一", vi: "Một", edited: false, dub_character: "c1" },
+    { idx: 1, start_ms: 1000, end_ms: 2000, zh: "二", vi: "Hai", edited: false },
+    { idx: 2, start_ms: 2000, end_ms: 3000, zh: "三", vi: "Ba", edited: false },
+    { idx: 3, start_ms: 3000, end_ms: 4000, zh: "四", vi: "Bốn", edited: false },
+  ];
+  vi.spyOn(api, "getJob").mockResolvedValue(ready);
+  vi.spyOn(api, "listGlossary").mockResolvedValue([]);
+  vi.spyOn(api, "getSegments").mockResolvedValue(lines);
+  vi.spyOn(api, "suggestSpeakers").mockResolvedValue([
+    { speaker: "A", start_ms: 0, end_ms: 2000 },
+    { speaker: "B", start_ms: 2000, end_ms: 3000 },
+    { speaker: "A", start_ms: 3000, end_ms: 3600 },
+    { speaker: "B", start_ms: 3400, end_ms: 4000 },
+  ]);
+  const save = vi.spyOn(api, "putCharacterSegments").mockImplementation(async (_, segments) => segments);
+  openEditor();
+
+  await userEvent.click(await screen.findByRole("button", { name: "Tự nhận diện người nói" }));
+  expect(await screen.findByText(/Chưa xác định: 1 dòng chưa gán\./)).toHaveTextContent("Dòng 4.");
+  expect(screen.getByText("Người nói 1 · dòng 2")).toBeVisible();
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "Gán người nói 1 vào nhân vật" }), "c1");
+  expect(save).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByRole("button", { name: "Áp dụng gợi ý" }));
+  expect(screen.getByRole("combobox", { name: "Nhân vật dòng 1" })).toHaveValue("c1");
+  expect(screen.getByRole("combobox", { name: "Nhân vật dòng 2" })).toHaveValue("c1");
+  expect(screen.getByRole("combobox", { name: "Nhân vật dòng 3" })).toHaveValue("speaker-1");
+  expect(screen.getByRole("combobox", { name: "Nhân vật dòng 4" })).toHaveValue("");
+  await userEvent.click(screen.getByTestId("save-button"));
+  expect(save).toHaveBeenCalledWith("clip", [
+    lines[0], { ...lines[1], dub_character: "c1" }, { ...lines[2], dub_character: "speaker-1" }, lines[3],
+  ], [character, { id: "speaker-1", name: "Người nói 2", voice: "Ngọc Trân" }]);
+});
+
 test("hiển thị hai bản và chỉ yêu cầu dịch bản người dùng chọn", async () => {
   vi.spyOn(api, "getJob").mockResolvedValue({ ...job, status: "source_review" });
   vi.spyOn(api, "listGlossary").mockResolvedValue([]);

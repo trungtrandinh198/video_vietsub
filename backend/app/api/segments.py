@@ -5,11 +5,11 @@ from sqlalchemy.orm import Session
 from .. import activity
 from ..errors import AppError
 from ..models import GlossaryRow, SegmentRow
-from ..pipeline import audio, dub, steps
+from ..pipeline import audio, diarization, dub, steps
 from ..pipeline.dub import DUB_OUTPUT
 from ..pipeline.translate.base import context_for
 from ..pipeline.types import contains_han
-from ..schemas import CharacterSegments, DubCharacter, SegmentIO, TranslationOut
+from ..schemas import CharacterSegments, DubCharacter, SegmentIO, SpeakerTurn, TranslationOut
 from ..worker import can_render
 from .deps import get_db, get_job_or_404
 
@@ -24,6 +24,25 @@ def _rows(db: Session, job_id: str) -> list[SegmentRow]:
 def get_segments(job_id: str, db: Session = Depends(get_db)):
     get_job_or_404(db, job_id)
     return _rows(db, job_id)
+
+
+@router.post("/jobs/{job_id}/speaker-suggestions", response_model=list[SpeakerTurn])
+def speaker_suggestions(job_id: str, request: Request, db: Session = Depends(get_db)):
+    job = get_job_or_404(db, job_id)
+    if not can_render(job):
+        raise AppError("BAD_STATE", "Chỉ nhận diện người nói khi video đã dịch xong.", 409)
+    worker = request.app.state.worker
+    if not worker.model_execution.acquire(blocking=False):
+        raise AppError("MODEL_BUSY", "Đang xử lý video hoặc model khác. Hãy thử lại sau.", 409)
+    try:
+        try:
+            src = steps.find_input(request.app.state.settings.data_dir / job_id)
+        except FileNotFoundError as exc:
+            raise AppError("NO_VIDEO", "Không tìm thấy video gốc.", 404) from exc
+        db.rollback()
+        return diarization.analyze(src)
+    finally:
+        worker.model_execution.release()
 
 
 @router.post("/jobs/{job_id}/segments/{idx}/translate", response_model=TranslationOut)
@@ -101,6 +120,9 @@ def _save_segments(
     changed = sum(before.get(idx) != after.get(idx) for idx in before.keys() | after.keys())
     if changed:
         activity.record(db, job_id, "subtitles_saved", "Đã lưu chỉnh sửa phụ đề", f"{changed} dòng thay đổi")
+    if characters is not None and updated_characters != previous_characters:
+        activity.record(db, job_id, "options_saved", "Đã cập nhật nhân vật lồng tiếng",
+                        f"{len(updated_characters)} nhân vật")
     if ([(r.start_ms, r.end_ms, r.vi, r.excluded) for r in existing]
             != [(s.start_ms, s.end_ms, s.vi, s.excluded) for s in body]):
         d = request.app.state.settings.data_dir / job_id

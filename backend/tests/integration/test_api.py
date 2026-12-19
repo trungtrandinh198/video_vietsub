@@ -11,12 +11,13 @@ from app.config import Settings
 from app.errors import AppError
 from app.main import create_app
 from app.models import JobEvent
-from app.pipeline import dub
+from app.pipeline import diarization, dub
 from app.pipeline.asr.fake import FakeASR
 from app.pipeline.ocr import Box
 from app.pipeline.translate.base import TranslationContext
 from app.pipeline.translate.fake import FakeTranslator
 from app.pipeline.types import Segment
+from app.schemas import SpeakerTurn
 
 
 @pytest.fixture
@@ -170,6 +171,39 @@ def test_character_voices_are_saved_and_used_per_line(ctx, media, monkeypatch):
     drain(worker)
     assert calls[-1] == ("Thiện Minh", ["Xin chào", "Tạm biệt"])
     assert [line["voice"] for line in c.get(f"{url}/dub-report").json()["lines"]] == ["Thiện Minh"] * 3
+
+
+def test_speaker_suggestions_do_not_change_saved_subtitles(ctx, media, monkeypatch):
+    c, worker, _ = ctx
+    jid = upload(c, media["sample"]).json()["id"]
+    url = f"/api/jobs/{jid}"
+    assert c.post(f"{url}/speaker-suggestions").status_code == 409
+    drain(worker)
+    original = c.get(f"{url}/segments").json()
+    seen = []
+    monkeypatch.setattr(diarization, "analyze", lambda src: seen.append(src) or [
+        SpeakerTurn(speaker="SPEAKER_00", start_ms=100, end_ms=800),
+        SpeakerTurn(speaker="SPEAKER_01", start_ms=1000, end_ms=1800),
+    ])
+    response = c.post(f"{url}/speaker-suggestions")
+    assert response.status_code == 200
+    assert [turn["speaker"] for turn in response.json()] == ["SPEAKER_00", "SPEAKER_01"]
+    assert seen[0].name == "input.mp4"
+    assert c.get(f"{url}/segments").json() == original
+    assert "dub_characters" not in c.get(url).json()["options"]
+    with worker.model_execution:
+        assert c.post(f"{url}/speaker-suggestions").status_code == 409
+
+
+def test_speaker_analysis_reports_silent_video(ctx, media):
+    c, worker, _ = ctx
+    jid = upload(c, media["silent"], {"subtitle_source": "ocr"}).json()["id"]
+    with worker.db.session() as db:
+        from app.models import Job
+
+        db.get(Job, jid).status = "review"
+    response = c.post(f"/api/jobs/{jid}/speaker-suggestions")
+    assert response.status_code == 422 and response.json()["error"]["code"] == "NO_AUDIO"
 
 
 def test_video_range(ctx, media):

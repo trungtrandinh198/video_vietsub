@@ -1,14 +1,14 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import {
-  api, DEFAULT_SUBTITLE_BOTTOM_PCT, type DubBackground, type DubCharacter, type DubLine, type DubReport, type Job, type Segment, type SubtitlePlacement, type SubtitlePosition,
+  api, DEFAULT_SUBTITLE_BOTTOM_PCT, type DubBackground, type DubCharacter, type DubLine, type DubReport, type Job, type Segment, type SpeakerTurn, type SubtitlePlacement, type SubtitlePosition,
 } from "../api/client";
 import { GlossaryPanel } from "../components/GlossaryPanel";
 import { Progress } from "../components/Progress";
 import { SourceReview } from "../components/SourceReview";
 import { SubtitleTable } from "../components/SubtitleTable";
 import { VideoPlayer } from "../components/VideoPlayer";
-import { activeIndex, DEFAULT_DUB_BACKGROUND_VOLUME, DUB_BACKGROUND_LABEL, fmtTime, isRunning, parseSubtitleTime } from "../lib";
+import { activeIndex, DEFAULT_DUB_BACKGROUND_VOLUME, DUB_BACKGROUND_LABEL, fmtTime, isRunning, matchSpeakers, parseSubtitleTime } from "../lib";
 
 const canEdit = (job: Job) => job.status === "review" || job.status === "done"
   || (job.status === "failed" && job.failed_step === "rendering");
@@ -22,6 +22,9 @@ export function Editor() {
   const [charactersDirty, setCharactersDirty] = useState(false);
   const [selectedRows, setSelectedRows] = useState<number[]>([]);
   const [bulkCharacter, setBulkCharacter] = useState("");
+  const [analysing, setAnalysing] = useState(false);
+  const [speakerTurns, setSpeakerTurns] = useState<SpeakerTurn[] | null>(null);
+  const [speakerChoices, setSpeakerChoices] = useState<Record<string, string>>({});
   const [timeDrafts, setTimeDrafts] = useState<Record<number, { start?: string; end?: string }>>({});
   const [positionDraft, setPositionDraft] = useState<number | null>(null);
   const [placementDraft, setPlacementDraft] = useState<SubtitlePlacement | null>(null);
@@ -41,13 +44,14 @@ export function Editor() {
   const video = useRef<HTMLVideoElement>(null);
   const loadedFor = useRef<string>("");
   const translation = useRef<AbortController | null>(null);
+  const recognition = useRef<AbortController | null>(null);
   const savedPosition = job?.options.subtitle_bottom_pct ?? DEFAULT_SUBTITLE_BOTTOM_PCT;
   const fromOcr = job?.options.subtitle_source === "ocr";
   const editable = !!job && canEdit(job);
   const voice = voiceDraft ?? job?.options.dub_voice ?? job?.default_dub_voice ?? "";
   const background = backgroundDraft ?? job?.options.dub_background ?? "separate";
   const backgroundVolume = volumeDraft ?? job?.options.dub_background_volume ?? DEFAULT_DUB_BACKGROUND_VOLUME;
-  const busy = saving || exporting || translatingIdx !== null;
+  const busy = saving || exporting || translatingIdx !== null || analysing;
   const savedPlacement = job?.options.subtitle_placement ?? (fromOcr ? "tracked" : "normal");
   const placement = placementDraft ?? savedPlacement;
   const tracked = fromOcr && placement === "tracked";
@@ -78,6 +82,10 @@ export function Editor() {
     return () => { translation.current?.abort(); translation.current = null; };
   }, [id]);
   useEffect(() => {
+    setAnalysing(false); setSpeakerTurns(null); setSpeakerChoices({});
+    return () => { recognition.current?.abort(); recognition.current = null; };
+  }, [id]);
+  useEffect(() => {
     if (!editable || !tracked || job?.id !== id) return;
     let active = true;
     api.getTracking(id).then((boxes) => { if (active) setPositions(boxes); }).catch((e: unknown) => {
@@ -106,7 +114,8 @@ export function Editor() {
     let active = true;
     api.getDubReport(id).then((report) => {
       if (!active) return;
-      setDubLines(Object.fromEntries(report.lines.map((line) => [line.idx, line])));
+      setDubLines(Object.fromEntries(report.lines.map((line) =>
+        [line.idx, { ...line, voice: line.voice ?? report.voice ?? undefined }])));
       const { lines: _lines, ...used } = report;
       setDubUsed(used.voice ? used : null);
     }).catch(() => { /* báo cáo chỉ để gợi ý, không chặn chỉnh sửa */ });
@@ -173,7 +182,78 @@ export function Editor() {
       setSegmentsDirty(true);
     }
     if (bulkCharacter === characterId) setBulkCharacter("");
+    setSpeakerChoices((choices) => Object.fromEntries(
+      Object.entries(choices).map(([speaker, value]) => [speaker, value === characterId ? "" : value]),
+    ));
   };
+
+  const speakerMatches = useMemo(() => speakerTurns ? matchSpeakers(segs, speakerTurns) : new Map<number, string>(),
+    [segs, speakerTurns]);
+  const speakers = [...new Set(speakerMatches.values())];
+  const unmatched = segs.filter((segment) => !segment.excluded && !segment.dub_character
+    && !speakerMatches.has(segment.idx));
+
+  async function recognizeSpeakers() {
+    if (busy || recognition.current) return;
+    if (Object.values(timeDrafts).some((draft) =>
+      (draft.start !== undefined && parseSubtitleTime(draft.start) === null)
+      || (draft.end !== undefined && parseSubtitleTime(draft.end) === null))) {
+      setError("Hãy sửa các mốc thời gian không hợp lệ trước khi nhận diện người nói.");
+      return;
+    }
+    const request = new AbortController();
+    recognition.current = request;
+    setAnalysing(true); setSpeakerTurns(null); setSpeakerChoices({}); setError(""); setMsg("");
+    try {
+      const turns = await api.suggestSpeakers(id, request.signal);
+      if (!request.signal.aborted) setSpeakerTurns(turns);
+    } catch (e) {
+      if (!request.signal.aborted) setError(e instanceof Error ? e.message : "Không nhận diện được người nói.");
+    } finally {
+      if (recognition.current === request) {
+        recognition.current = null;
+        setAnalysing(false);
+      }
+    }
+  }
+
+  function applySpeakers() {
+    if (!job || !speakers.length) return;
+    const newCount = speakers.filter((speaker) => !speakerChoices[speaker]).length;
+    if (characters.length + newCount > 50) {
+      setError("Tối đa 50 nhân vật. Hãy gán một số người nói vào nhân vật đã có.");
+      return;
+    }
+    const availableVoices = Object.keys(job.dub_voices ?? {});
+    if (!availableVoices.length) {
+      setError("Chưa có danh sách giọng lồng tiếng.");
+      return;
+    }
+    const next = [...characters];
+    const ids = new Set(next.map((character) => character.id));
+    const mapping = new Map<string, string>();
+    speakers.forEach((speaker, index) => {
+      const choice = speakerChoices[speaker];
+      if (choice && ids.has(choice)) {
+        mapping.set(speaker, choice);
+      } else {
+        let number = 1;
+        while (ids.has(`speaker-${number}`)) number++;
+        const characterId = `speaker-${number}`;
+        ids.add(characterId);
+        next.push({ id: characterId, name: `Người nói ${index + 1}`, voice: availableVoices[index % availableVoices.length] });
+        mapping.set(speaker, characterId);
+      }
+    });
+    setSegs((rows) => rows.map((row) => {
+      const speaker = speakerMatches.get(row.idx);
+      return speaker && mapping.has(speaker) ? { ...row, dub_character: mapping.get(speaker) } : row;
+    }));
+    setCharacters(next);
+    setCharactersDirty(true); setSegmentsDirty(true);
+    setSpeakerTurns(null); setSpeakerChoices({}); setError("");
+    setMsg("Đã áp dụng gợi ý. Kiểm tra giọng và bấm Lưu.");
+  }
 
   async function translateLine(idx: number) {
     if (busy || translation.current) return;
@@ -408,6 +488,35 @@ export function Editor() {
                         <p className="mt-1 text-xs text-slate-500">Tạo nhân vật, chọn giọng và gán vào các dòng phụ đề. Dòng chưa gán dùng giọng mặc định.</p></div>
                       <button type="button" className="btn-secondary" disabled={busy || !voice || characters.length >= 50}
                         onClick={addCharacter}>Thêm nhân vật</button>
+                    </div>
+                    <div className="space-y-2 rounded-lg border border-indigo-100 bg-indigo-50/50 p-3">
+                      <p className="text-xs leading-5 text-slate-600">Phân nhóm theo âm thanh gốc bằng pyannote local. Lần đầu cần <a className="font-medium text-indigo-700 underline" href="https://huggingface.co/pyannote/speaker-diarization-community-1" target="_blank" rel="noreferrer">chấp nhận điều kiện model</a> và đăng nhập Hugging Face theo hướng dẫn trong README; model và môi trường sẽ được tải. Không tự xác định giới tính.</p>
+                      <button type="button" className="btn-secondary" disabled={busy || !segs.length}
+                        onClick={recognizeSpeakers}>Tự nhận diện người nói</button>
+                      {analysing && <p role="status" className="text-xs text-indigo-700">Đang nhận diện; lần đầu có thể tải model và mất nhiều thời gian. Hãy giữ trang mở.</p>}
+                      {speakerTurns && <div className="space-y-2 border-t border-indigo-100 pt-2">
+                        <p className="text-xs text-slate-600">Các dòng đã gán và đã loại được giữ nguyên. Những dòng không rõ cần chọn thủ công. Giọng tạo mới chỉ là gợi ý theo thứ tự.</p>
+                        {speakers.map((speaker, index) => (
+                          <label key={speaker} className="block text-xs">
+                            Người nói {index + 1} · dòng {[...speakerMatches].filter(([, value]) => value === speaker).map(([idx]) => idx + 1).join(", ")}
+                            <select className="field mt-1 w-full" value={speakerChoices[speaker] ?? ""} disabled={busy}
+                              aria-label={`Gán người nói ${index + 1} vào nhân vật`}
+                              onChange={(e) => setSpeakerChoices({ ...speakerChoices, [speaker]: e.currentTarget.value })}>
+                              <option value="">Tạo nhân vật mới</option>
+                              {characters.map((character) => <option key={character.id} value={character.id}>{character.name}</option>)}
+                            </select>
+                          </label>
+                        ))}
+                        <p className="text-xs text-slate-600">Chưa xác định: {unmatched.length} dòng chưa gán.
+                          {unmatched.length > 0 && ` Dòng ${unmatched.map((row) => row.idx + 1).join(", ")}.`}
+                        </p>
+                        <div className="flex flex-wrap gap-2">
+                          <button type="button" className="btn-primary" disabled={busy || !speakers.length || !voice}
+                            onClick={applySpeakers}>Áp dụng gợi ý</button>
+                          <button type="button" className="btn-secondary" disabled={busy}
+                            onClick={() => setSpeakerTurns(null)}>Bỏ gợi ý</button>
+                        </div>
+                      </div>}
                     </div>
                     {characters.map((character, index) => (
                       <div key={character.id} className="flex flex-wrap items-end gap-2 rounded-lg bg-slate-50 p-3">

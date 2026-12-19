@@ -71,6 +71,18 @@ class CharacterSegments(BaseModel):
     characters: list[DubCharacter] = Field(max_length=50)
 
 
+class SpeakerTurn(BaseModel):
+    speaker: str = Field(min_length=1, max_length=128)
+    start_ms: int = Field(ge=0)
+    end_ms: int = Field(gt=0)
+
+    @model_validator(mode="after")
+    def _valid_times(self):
+        if self.end_ms <= self.start_ms:
+            raise ValueError("Thời gian kết thúc phải sau bắt đầu.")
+        return self
+
+
 class TranslationOut(BaseModel):
     vi: str
 

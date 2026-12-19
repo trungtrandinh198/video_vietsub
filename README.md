@@ -132,7 +132,19 @@ Nếu một dòng còn chữ Hán hoặc bản dịch chưa ổn, bấm **Dịch
 
 Sau khi dịch, chọn **Giọng lồng tiếng** trong trang duyệt (có giọng nam/nữ miền Bắc, Trung và Nam), rồi bấm **Tạo MP4 lồng tiếng**. Ứng dụng tự lưu các câu đã sửa trước khi xuất. Lựa chọn giọng được nhớ theo video khi gửi yêu cầu lồng tiếng; để đổi giọng, chọn giọng khác và xuất lại.
 
-Để dùng nhiều giọng, trong **Nhân vật và giọng nói** bấm **Thêm nhân vật**, đặt tên và chọn giọng. Chọn nhân vật trong từng dòng hoặc đánh dấu nhiều dòng rồi dùng **Gán nhân vật**. Các dòng chưa gán dùng **Giọng lồng tiếng** mặc định. Xóa nhân vật sẽ đưa các dòng của nhân vật đó về giọng mặc định. Nhân vật và lựa chọn được lưu theo video khi bấm **Lưu** hoặc xuất; thay đổi giọng cần tạo lại MP4 lồng tiếng. Việc phân vai là thủ công, không tự nhận diện người nói.
+Để dùng nhiều giọng, trong **Nhân vật và giọng nói** bấm **Thêm nhân vật**, đặt tên và chọn giọng. Chọn nhân vật trong từng dòng hoặc đánh dấu nhiều dòng rồi dùng **Gán nhân vật**. Các dòng chưa gán dùng **Giọng lồng tiếng** mặc định. Xóa nhân vật sẽ đưa các dòng của nhân vật đó về giọng mặc định. Nhân vật và lựa chọn được lưu theo video khi bấm **Lưu** hoặc xuất; thay đổi giọng cần tạo lại MP4 lồng tiếng. Có thể phân vai thủ công hoặc dùng gợi ý tự động bên dưới.
+
+### Gợi ý người nói tự động
+
+Tính năng tùy chọn này dùng [pyannote Community-1](https://huggingface.co/pyannote/speaker-diarization-community-1) trên CPU, độc lập với Whisper và VieNeu. Lần đầu cần mạng, tài khoản Hugging Face, chấp nhận điều kiện tại trang model và đăng nhập. Trên macOS/Linux, tại thư mục gốc dự án (cần `uv`/`uvx`), chạy:
+
+```sh
+HF_HOME="$PWD/backend/data/models/pyannote" uvx --from huggingface-hub hf auth login
+```
+
+Nhập token trong lời nhắc riêng của công cụ, không gửi token trong chat. Token được lưu cục bộ trong thư mục trên (đã được Git bỏ qua); bảo vệ thư mục này và không chia sẻ nó. Có thể thay bằng thiết lập `HF_TOKEN` trong môi trường chạy ứng dụng. Khởi động lại ứng dụng nếu vừa thay đổi biến môi trường. Model được lưu ở `backend/data/models/pyannote`, còn môi trường Python 3.12 và thư viện do `uv` quản lý; lần đầu tải có thể mất thời gian và dung lượng. Sau khi đã tải đủ, có thể chạy offline khi môi trường và model còn trong cache.
+
+Trong trình chỉnh sửa bấm **Tự nhận diện người nói** và giữ trang mở. Quá trình xử lý âm thanh tại máy, không gửi video hoặc âm thanh lên dịch vụ; telemetry của pyannote và Hugging Face được tắt. Ứng dụng ghép các đoạn nói với thời gian phụ đề và cho xem các nhóm trước khi bấm **Áp dụng gợi ý**. Có thể gán nhóm vào nhân vật sẵn có hoặc tạo nhân vật mới, sau đó sửa từng dòng và bấm **Lưu**. Dòng đã phân vai hoặc bị loại không bị ghi đè; dòng thiếu âm thanh, nói chồng hoặc khớp không rõ được để lại chọn thủ công. Giọng mới chỉ được chọn theo thứ tự, không phải dự đoán giới tính. OCR không có lời thoại tương ứng, nhạc lớn hoặc tiếng nói ngắn có thể khiến kết quả kém chính xác. Chỉ chạy một tác vụ model tại một thời điểm; phân tích có thể mất nhiều phút và tiếp tục ở máy chủ nếu đóng trang.
 
 - **Chèn phụ đề**: tạo MP4 có phụ đề và giữ âm thanh gốc.
 - **Tạo MP4 lồng tiếng**: tạo MP4 riêng, không chèn thêm phụ đề. Chữ đã có sẵn trong hình không bị xóa. Chọn **Âm thanh nền**:

@@ -6,6 +6,7 @@ export type DubBackground = "separate" | "duck" | "none";
 export type SubtitleBox = { x: number; y: number; width: number; height: number };
 export type SubtitlePosition = { start_ms: number; end_ms: number; box: SubtitleBox };
 export type DubCharacter = { id: string; name: string; voice: string };
+export type SpeakerTurn = { speaker: string; start_ms: number; end_ms: number };
 export type Options = {
   mask: Mask; font_size: number; subtitle_bottom_pct?: number; subtitle_source?: Source | "compare";
   subtitle_placement?: SubtitlePlacement | null; translation_mode?: TranslationMode; dub_voice?: string;
@@ -136,6 +137,8 @@ export const api = {
     request<Job>(`/jobs/${id}/sources`, json("POST", { source, translation_mode })),
   getDubReport: (id: string) => request<DubReport>(`/jobs/${id}/dub-report`),
   getSegments: (id: string) => request<Segment[]>(`/jobs/${id}/segments`),
+  suggestSpeakers: (id: string, signal?: AbortSignal) =>
+    request<SpeakerTurn[]>(`/jobs/${id}/speaker-suggestions`, { method: "POST", signal }),
   translateSegment: (id: string, idx: number, signal?: AbortSignal) =>
     request<{ vi: string }>(`/jobs/${id}/segments/${idx}/translate`, { method: "POST", signal }),
   putSegments: (id: string, s: Segment[]) => request<Segment[]>(`/jobs/${id}/segments`, json("PUT", s)),
