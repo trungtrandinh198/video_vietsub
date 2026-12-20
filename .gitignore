@@ -1,4 +1,6 @@
 backend/.env
+.DS_Store
+**/.DS_Store
 backend/.venv/
 backend/data/
 frontend/node_modules/

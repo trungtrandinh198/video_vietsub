@@ -134,7 +134,7 @@ def _read_detection(row: bytes) -> Detection | None:
     ])
 
 
-def _windows_ocr_command() -> list[str]:
+def _windows_ocr_command() -> tuple[list[str], dict[str, str]]:
     executable = shutil.which("tesseract")
     if not executable:
         default = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Tesseract-OCR" / "tesseract.exe"
@@ -146,31 +146,66 @@ def _windows_ocr_command() -> list[str]:
             "OCR trên Windows cần Tesseract OCR. Hãy cài Tesseract và dữ liệu tiếng Trung theo README.",
             422,
         )
-    try:
-        result = subprocess.run(
-            [executable, "--list-langs"], capture_output=True, text=True, encoding="utf-8",
-            errors="replace", timeout=30, check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired) as e:
-        raise AppError("OCR_UNAVAILABLE", "Không thể chạy Tesseract OCR. Hãy kiểm tra cài đặt.", 422) from e
-    if result.returncode:
+    environment = os.environ.copy()
+    data_dirs = []
+    if environment.get("TESSDATA_PREFIX"):
+        data_dirs.append(Path(environment["TESSDATA_PREFIX"]))
+    if environment.get("LOCALAPPDATA"):
+        data_dirs.append(Path(environment["LOCALAPPDATA"]) / "Tesseract-OCR" / "tessdata")
+    data_dirs.extend((
+        Path(executable).resolve().parent / "tessdata",
+        Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Tesseract-OCR" / "tessdata",
+        Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Tesseract-OCR" / "tessdata",
+    ))
+    candidates = []
+    seen = set()
+    for data_dir in data_dirs:
+        key = str(data_dir).casefold()
+        if data_dir.is_dir() and key not in seen:
+            seen.add(key)
+            candidates.append(data_dir)
+    if not candidates:
+        candidates.append(None)
+
+    failed_to_list = False
+    readable_listing = False
+    for data_dir in candidates:
+        env = environment.copy()
+        if data_dir is not None:
+            env["TESSDATA_PREFIX"] = str(data_dir)
+        try:
+            result = subprocess.run(
+                [executable, "--list-langs"], capture_output=True, text=True, encoding="utf-8",
+                errors="replace", timeout=30, check=False, env=env,
+            )
+        except (OSError, subprocess.TimeoutExpired) as e:
+            raise AppError("OCR_UNAVAILABLE", "Không thể chạy Tesseract OCR. Hãy kiểm tra cài đặt.", 422) from e
+        if result.returncode:
+            failed_to_list = True
+            continue
+        readable_listing = True
+        available = set(result.stdout.splitlines())
+        languages = [lang for lang in ("chi_sim", "chi_tra") if lang in available]
+        if languages:
+            return [
+                sys.executable, str(Path(__file__).with_name("tesseract_ocr.py")), executable,
+                "+".join(languages),
+            ], env
+    if failed_to_list and not readable_listing:
         raise AppError("OCR_UNAVAILABLE", "Không thể đọc danh sách ngôn ngữ Tesseract OCR.", 422)
-    available = set(result.stdout.splitlines())
-    languages = [lang for lang in ("chi_sim", "chi_tra") if lang in available]
-    if not languages:
-        raise AppError(
-            "OCR_UNAVAILABLE",
-            "Tesseract chưa có dữ liệu tiếng Trung (chi_sim hoặc chi_tra). Hãy cài theo README.",
-            422,
-        )
-    return [sys.executable, str(Path(__file__).with_name("tesseract_ocr.py")), executable, "+".join(languages)]
+    raise AppError(
+        "OCR_UNAVAILABLE",
+        "Tesseract chưa có dữ liệu tiếng Trung (chi_sim hoặc chi_tra). Hãy cài theo README.",
+        422,
+    )
 
 
 def scan(src: Path, duration_ms: int, *, allow_empty: bool = False) -> tuple[list[Segment], list[tuple[int, int, Box]]]:
+    ocr_environment = None
     if sys.platform == "darwin":
         ocr_command = ["swift", str(Path(__file__).with_name("vision_ocr.swift"))]
     elif sys.platform == "win32":
-        ocr_command = _windows_ocr_command()
+        ocr_command, ocr_environment = _windows_ocr_command()
     else:
         raise AppError("OCR_UNAVAILABLE", "OCR phụ đề hiện hỗ trợ macOS và Windows.", 422)
 
@@ -183,7 +218,8 @@ def scan(src: Path, duration_ms: int, *, allow_empty: bool = False) -> tuple[lis
                 try:
                     assert frames.stdout is not None
                     with subprocess.Popen(ocr_command,
-                                          stdin=frames.stdout, stdout=result, stderr=vision_errors) as vision:
+                                          stdin=frames.stdout, stdout=result, stderr=vision_errors,
+                                          env=ocr_environment) as vision:
                         frames.stdout.close()
                         vision_code = vision.wait()
                 finally:

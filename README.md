@@ -249,7 +249,7 @@ Trên macOS, OCR dùng Apple Vision qua Swift (cần Xcode Command Line Tools, c
 & "C:\Program Files\Tesseract-OCR\tesseract.exe" --list-langs
 ```
 
-Danh sách cần có ít nhất `chi_sim` hoặc `chi_tra`. Nếu cài ở nơi khác, thêm thư mục chứa `tesseract.exe` vào `PATH`. Khởi động lại ứng dụng rồi thử lại công việc. Tesseract chạy cục bộ và có thể chậm hơn thời lượng video.
+Danh sách cần có ít nhất `chi_sim` hoặc `chi_tra`. Ứng dụng tự dò dữ liệu trong `%LOCALAPPDATA%\Tesseract-OCR\tessdata` và thư mục `tessdata` cạnh chương trình; nếu cài ở nơi khác, đặt `TESSDATA_PREFIX` tới thư mục dữ liệu và thêm thư mục chứa `tesseract.exe` vào `PATH`. Khởi động lại ứng dụng rồi thử lại công việc. Tesseract chạy cục bộ và có thể chậm hơn thời lượng video.
 
 OCR lấy mẫu 5 lần/giây ở nửa dưới khung hình, nên hiệu quả nhất khi chữ rõ và không lẫn với bảng hiệu hoặc chữ đồ họa.
 Nếu cùng một câu xuất hiện ở hai phía của một mẫu bị bỏ sót (0,2 giây), ứng dụng gộp thành một dòng trước khi dịch. Các dòng OCR liền nhau giống nhau từ 50% trở lên (do OCR đọc thiếu hoặc sai vài chữ) được gộp thành một dòng; ứng dụng dịch một lần bằng bản giống các bản còn lại nhất. Câu rất ngắn (dưới 4 chữ Hán) chỉ gộp khi trùng hoàn toàn. Công việc đã dịch giữ nguyên dữ liệu; tải lại video và chọn nguồn OCR để áp dụng cách gộp mới.
