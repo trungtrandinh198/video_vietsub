@@ -44,6 +44,22 @@ def test_i3_render(media, tmp_path, mask):
     assert "Xin chào" in (tmp_path / "vi.srt").read_text(encoding="utf-8")
 
 
+def test_encoder_fallback_and_cpu_override(monkeypatch):
+    monkeypatch.setattr(render.sys, "platform", "darwin")
+    attempts = []
+
+    def run(encoder):
+        attempts.append(encoder[1])
+        if encoder[1] != "libx264":
+            raise AppError("RENDER_FAILED", "Encoder unavailable")
+
+    render.encode(run, fast=True)
+    assert attempts == ["h264_videotoolbox", "libx264"]
+    attempts.clear()
+    render.encode(run, fast=False, copy_video=True)
+    assert attempts == ["libx264"]
+
+
 def test_render_progress(media, tmp_path):
     (tmp_path / "input.mp4").write_bytes(media["sample"].read_bytes())
     from app.pipeline.subtitle import to_ass

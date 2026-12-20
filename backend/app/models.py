@@ -71,6 +71,13 @@ class GlossaryRow(Base):
     vi: Mapped[str] = mapped_column(String(200))
 
 
+class DialectPack(Base):
+    __tablename__ = "dialect_packs"
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(100))
+    rules: Mapped[list[dict[str, str]]] = mapped_column(JSON)
+
+
 class User(Base):
     __tablename__ = "users"
     id: Mapped[str] = mapped_column(String(32), primary_key=True)

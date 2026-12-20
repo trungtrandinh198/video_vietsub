@@ -1,0 +1,144 @@
+:root {
+  --bg:#0f1115;
+  --card:#151821;
+  --text:#e7e9ee;
+  --muted:#9aa3b2;
+  --accent:#60a5fa;
+  --danger:#ef4444;
+}
+
+* {
+  box-sizing:border-box;
+}
+
+body {
+  margin:0;
+  width:430px;
+  height:480px;
+  min-height:430px;
+  background:var(--bg);
+  color:var(--text);
+  font:14px/1.45 system-ui,Segoe UI,Roboto,Arial;
+}
+a {
+  color:var(--muted);
+  text-decoration:solid;
+}
+
+.hdr {
+  display:flex;
+  gap:10px;
+  align-items:center;
+  padding:14px 16px;
+  border-bottom:1px solid #242838;
+}
+
+.hdr .logo {
+  font-size:24px;
+}
+
+.hdr .title {
+  font-weight:600;
+}
+
+.card {
+  background:var(--card);
+  margin:12px 12px;
+  padding:12px;
+  border-radius:12px;
+  box-shadow:0 1px 0 #0b0d12 inset;
+}
+
+.card h3 {
+  margin:4px 0 8px;
+  font-size:14px;
+}
+
+.card ol {
+  margin:0;
+  padding-left:18px;
+  color:var(--muted);
+  word-break:break-word;
+}
+
+.card li {
+  margin:6px 0;
+}
+
+.list {
+  max-height:180px;
+  overflow:auto;
+  background:#0c0e13;
+  border:1px solid #242838;
+  border-radius:8px;
+  padding:8px;
+  font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+}
+
+.list a {
+  display:block;
+  color:#cbd5e1;
+  text-decoration:none;
+  padding:2px 0;
+  word-break:break-all;
+}
+
+.list a:hover {
+  color:#fff;
+  text-decoration:underline;
+}
+
+.actions {
+  position:sticky;
+  bottom:0;
+  display:flex;
+  gap:8px;
+  padding:12px;
+  background:linear-gradient(to top,#0f1115,rgba(15,17,21,0.9));
+  border-top:1px solid #242838;
+}
+
+.btn {
+  flex:1;
+  padding:10px 8px;
+  border-radius:10px;
+  border:1px solid #2a2f43;
+  background:#1b2030;
+  color:#e7e9ee;
+  cursor:pointer;
+  font-weight:600;
+}
+
+.btn[disabled] {
+  opacity:.5;
+  cursor:not-allowed;
+}
+
+.btn.primary {
+  background:var(--accent);
+  border-color:transparent;
+  color:#0a0a0a;
+}
+
+.btn.danger {
+  background:var(--danger);
+  border-color:transparent;
+  color:white;
+}
+
+#stats {
+  margin-bottom:8px;
+  color:#aab2c3;
+}
+
+.donate-img {
+  text-align:center;
+  margin-top:10px;
+}
+
+.donate-img img {
+  max-width:100%;
+  width:430px;
+  height:auto;
+  border-radius:8px;
+}

@@ -6,6 +6,8 @@ import { Editor } from "./pages/Editor";
 import { Jobs } from "./pages/Jobs";
 import { Login } from "./pages/Login";
 import { ModelSettingsPage } from "./pages/ModelSettingsPage";
+import { DialectSettingsPage } from "./pages/DialectSettingsPage";
+import { DouyinPage } from "./pages/DouyinPage";
 import { Upload } from "./pages/Upload";
 import { VideoDetailsPage } from "./pages/VideoDetailsPage";
 
@@ -82,6 +84,7 @@ export default function App() {
           <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
             <NavLink to="/" end className={link}><Icon name="upload" className="h-4 w-4" />Tải lên</NavLink>
             <NavLink to="/jobs" className={link}><Icon name="library" className="h-4 w-4" />Quản lý video</NavLink>
+            <NavLink to="/douyin" className={link}><Icon name="download" className="h-4 w-4" />Douyin / RedNote</NavLink>
             <NavLink to="/settings/models" className={link}><Icon name="settings" className="h-4 w-4" />Cài đặt</NavLink>
           </div>
           <span className="hidden items-center gap-2 text-xs text-slate-400 xl:flex">
@@ -98,9 +101,11 @@ export default function App() {
         <Routes>
           <Route path="/" element={<Upload />} />
           <Route path="/jobs" element={<Jobs />} />
+          <Route path="/douyin" element={<DouyinPage />} />
           <Route path="/jobs/:id" element={<Editor />} />
           <Route path="/jobs/:id/details" element={<VideoDetailsPage />} />
           <Route path="/settings/models" element={<ModelSettingsPage />} />
+          <Route path="/settings/dialects" element={<DialectSettingsPage />} />
         </Routes>
       </main>
     </div>

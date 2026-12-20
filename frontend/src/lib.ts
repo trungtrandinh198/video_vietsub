@@ -1,4 +1,12 @@
-import type { JobStatus, Segment, SpeakerTurn } from "./api/client";
+import type { JobStatus, Options } from "./api/client";
+
+export function downloadLabel(kind: "mp4" | "dub" | "srt", options: Options) {
+  if (kind === "srt") return "Tải SRT";
+  const layers = kind === "dub" ? options.dub_layers : options.mp4_layers;
+  const parts = [(layers?.subtitles ?? kind === "mp4") && "phụ đề", kind === "dub" && "lồng tiếng",
+    layers?.logo && "logo"];
+  return `Tải MP4 ${parts.filter(Boolean).join(" + ")}`;
+}
 
 export const ALLOWED_EXT = [".mp4", ".mkv", ".mov", ".webm"];
 export const MAX_LINE_CHARS = 42;
@@ -58,34 +66,6 @@ export function segmentWarnings(vi: string, startMs: number, endMs: number): War
 
 export function activeIndex(segs: { start_ms: number; end_ms: number }[], tMs: number): number {
   return segs.findIndex((s) => tMs >= s.start_ms && tMs < s.end_ms);
-}
-
-export function matchSpeakers(segments: Segment[], turns: SpeakerTurn[]): Map<number, string> {
-  const matches = new Map<number, string>();
-  for (const segment of segments) {
-    if (segment.excluded || segment.dub_character || segment.end_ms <= segment.start_ms) continue;
-    const intervals = new Map<string, [number, number][]>();
-    for (const turn of turns) {
-      const start = Math.max(segment.start_ms, turn.start_ms);
-      const end = Math.min(segment.end_ms, turn.end_ms);
-      if (end > start) intervals.set(turn.speaker, [...(intervals.get(turn.speaker) ?? []), [start, end]]);
-    }
-    const durations = [...intervals].map(([speaker, ranges]) => {
-      ranges.sort((a, b) => a[0] - b[0]);
-      let total = 0, end = -1;
-      for (const [a, b] of ranges) {
-        total += Math.max(0, b - Math.max(a, end));
-        end = Math.max(end, b);
-      }
-      return { speaker, total };
-    }).sort((a, b) => b.total - a.total);
-    const best = durations[0], second = durations[1];
-    if (best && best.total >= 200 && best.total >= (segment.end_ms - segment.start_ms) * 0.5
-        && (!second || second.total < best.total * 0.3)) {
-      matches.set(segment.idx, best.speaker);
-    }
-  }
-  return matches;
 }
 
 export function wrapLines(text: string, max = MAX_LINE_CHARS): string[] {

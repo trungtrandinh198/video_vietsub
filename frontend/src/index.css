@@ -12,6 +12,11 @@
 }
 
 @layer components {
+  .editor-icon { @apply inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-slate-500 transition hover:bg-indigo-50 hover:text-indigo-700 disabled:opacity-40; }
+  .editor-icon svg { @apply size-4; }
+  .export-choice { @apply inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-2 text-xs font-medium text-slate-600 transition hover:border-indigo-300 has-checked:border-indigo-200 has-checked:bg-indigo-50 has-checked:text-indigo-800 has-disabled:cursor-not-allowed has-disabled:opacity-50; }
+  .editor-label { @apply flex items-center gap-2 text-xs font-semibold text-slate-600; }
+  .editor-label svg { @apply size-4 text-indigo-500; }
   .surface { @apply rounded-2xl border border-slate-200/90 bg-white shadow-[0_8px_24px_-16px_rgba(30,41,59,0.18)]; }
   .field { @apply rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 shadow-sm transition focus:border-indigo-500 focus:outline-none focus:ring-4 focus:ring-indigo-100; }
   .btn-primary { @apply inline-flex items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-40; }

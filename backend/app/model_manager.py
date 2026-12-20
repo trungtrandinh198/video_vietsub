@@ -17,12 +17,17 @@ from sqlalchemy.orm import Session
 from .config import Settings
 from .errors import AppError
 from .models import ModelDefault
-from .pipeline import dub
+from .pipeline import dub, vieneu_cloud
 from .pipeline.asr.whisper_backend import WhisperBackend
+from .pipeline.translate.deepl import DeepLTranslator
+from .pipeline.translate.gemini import MODELS as GEMINI_MODELS
+from .pipeline.translate.gemini import GeminiTranslator
 from .pipeline.translate.llama_backend import OllamaTranslator, TranslateGemmaTranslator
 from .pipeline.types import Segment, contains_han
 
 Stage = Literal["asr", "translate", "tts"]
+TranslationBackend = TranslateGemmaTranslator | OllamaTranslator | DeepLTranslator | GeminiTranslator
+CLOUD_TRANSLATORS = {"deepl", *GEMINI_MODELS}
 WHISPER_REVISION = "80da2d8bfee42b0e836fc3a9890373e5defc00a6"
 
 
@@ -51,7 +56,14 @@ CATALOG = {m.id: m for m in (
           tag="translategemma:12b"),
     Model("qwen-1.5b", "translate", "Qwen2.5 1.5B", "Thử nghiệm nhẹ, dịch từng câu; cần kiểm tra chất lượng Trung → Việt.",
           tag="qwen2.5:1.5b"),
+    Model("deepl", "translate", "DeepL API · Trung → Việt",
+          "Gửi văn bản và ngữ cảnh liên quan đến DeepL. Dịch thử và dịch phụ đề sử dụng hạn mức ký tự API."),
+    *(Model(key, "translate", f"Google {name.replace('-', ' ').title()} · Trung → Việt",
+            "Gửi phụ đề, ngữ cảnh và thuật ngữ liên quan đến Google. Chi phí và hạn mức tùy model.")
+      for key, name in GEMINI_MODELS.items()),
     Model("vieneu-turbo", "tts", "VieNeu-TTS v3 Turbo", "Model tiếng Việt hiện tại, chạy ONNX trên CPU."),
+    Model(vieneu_cloud.MODEL_ID, "tts", "VieNeu Cloud v4",
+          "Gửi lời thoại tiếng Việt đến VieNeu, tính phí theo ký tự. Không chạy model tạo giọng trên máy."),
 )}
 
 
@@ -63,6 +75,19 @@ def describe(models: dict[str, str], stage: Stage) -> str | None:
     return f"{model.label} ({identifier})" if identifier else model.label
 
 
+def translation_models(db: Session, options: dict) -> dict[str, str]:
+    saved = options.get("models", {})
+    current = db.get(ModelDefault, "translate")
+    if current and current.model_id in CLOUD_TRANSLATORS:
+        return {**saved, "translate": current.model_id}
+    return saved
+
+
+def fast_export(db: Session) -> bool:
+    encoder = db.get(ModelDefault, "encoder")
+    return encoder is None or encoder.model_id == "fast"
+
+
 def snapshot(db: Session, settings: Settings) -> dict[str, str]:
     result = {"tts": "vieneu-turbo"}
     if settings.asr_backend == "whisper":
@@ -71,18 +96,19 @@ def snapshot(db: Session, settings: Settings) -> dict[str, str]:
             result["asr"] = default
     if settings.translate_backend == "translategemma":
         result["translate"] = "gemma-4b"
-    result.update({row.stage: row.model_id for row in db.scalars(select(ModelDefault))})
+    result.update({row.stage: row.model_id for row in db.scalars(select(ModelDefault)) if row.stage != "encoder"})
     return result
 
 
 class ModelManager:
     def __init__(self, settings: Settings):
         self.settings = settings
+        self.cloud = vieneu_cloud.VieNeuCloud(settings.vieneu_key)
         self.root = settings.data_dir / "models"
         self.operations = Lock()
         self.selection = Lock()
         self.progress: dict | None = None
-        self._translators: dict[str, TranslateGemmaTranslator | OllamaTranslator] = {}
+        self._translators: dict[str, TranslationBackend] = {}
 
     def close(self) -> None:
         for translator in self._translators.values():
@@ -106,7 +132,16 @@ class ModelManager:
             return current
         return self.root / model.filename
 
-    def translator(self, model: Model) -> TranslateGemmaTranslator | OllamaTranslator:
+    def cloud_translator(self, model_id: str, *, instructions: str = "") -> DeepLTranslator | GeminiTranslator:
+        if model_id in GEMINI_MODELS:
+            return GeminiTranslator(self.settings.gemini_api_key, model_id, instructions=instructions)
+        if model_id == "deepl":
+            return DeepLTranslator(self.settings.deepl_api_key)
+        raise AppError("MODEL_NOT_SUPPORTED", "Nguồn dịch API không hợp lệ.", 422)
+
+    def translator(self, model: Model) -> TranslationBackend:
+        if model.id in CLOUD_TRANSLATORS and model.id not in self._translators:
+            self._translators[model.id] = self.cloud_translator(model.id)
         if model.id not in self._translators:
             url = self.ollama_url()
             client = httpx.Client(timeout=120, trust_env=False)
@@ -131,6 +166,11 @@ class ModelManager:
             return {}, f"Không kiểm tra được Ollama local: {e}"
 
     def fingerprint(self, model: Model, tags: dict) -> str | None:
+        if model.id in CLOUD_TRANSLATORS or model.id == vieneu_cloud.MODEL_ID:
+            key = self.settings.gemini_api_key if model.id in GEMINI_MODELS else (
+                self.settings.deepl_api_key if model.id == "deepl" else self.settings.vieneu_key
+            )
+            return hashlib.sha256(key.get_secret_value().encode()).hexdigest() if key else None
         if model.stage == "asr":
             path = self.whisper_path(model)
             try:
@@ -146,6 +186,12 @@ class ModelManager:
                      if (d / "onnx_update" / "vieneu_backbone_shared.data").is_file()), None)
 
     def runtime_error(self, model: Model, ollama_error: str | None) -> str | None:
+        if model.id in GEMINI_MODELS:
+            return None if self.settings.gemini_api_key else "Chưa cấu hình GEMINI_API_KEY trong backend/.env."
+        if model.id == "deepl":
+            return None if self.settings.deepl_api_key else "Chưa cấu hình DEEPL_API_KEY trong backend/.env."
+        if model.id == vieneu_cloud.MODEL_ID:
+            return None if self.settings.vieneu_key else "Chưa cấu hình VIENEU_KEY trong backend/.env."
         if model.stage == "asr" and not shutil.which("whisper-cli"):
             return "Chưa tìm thấy whisper-cli trong PATH."
         if model.stage == "tts" and not shutil.which("uv"):
@@ -209,6 +255,9 @@ class ModelManager:
     def test(self, model: Model) -> str:
         start = time.monotonic()
         self.update_progress(model, "Đang chạy thử model")
+        if model.id == vieneu_cloud.MODEL_ID:
+            count = len(self.cloud.voices(verify=True))
+            return f"Đã kết nối VieNeu Cloud v4 · {count} giọng. Chưa tạo âm thanh."
         if model.stage == "translate":
             vi = self.translator(model).translate("你好，今天你想吃什么？", {})
             if contains_han(vi) or not any(c.isalpha() for c in vi):

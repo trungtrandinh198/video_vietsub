@@ -2,6 +2,7 @@ import unicodedata
 from dataclasses import asdict, dataclass
 
 DEFAULT_SUBTITLE_BOTTOM_PCT = 4
+DEFAULT_WATERMARK = "TikTok: @odaydethuong"
 
 
 def contains_han(text: str) -> bool:

@@ -5,20 +5,18 @@ import wave
 
 import pytest
 from fastapi.testclient import TestClient
-from pydantic import SecretStr
 from sqlalchemy import delete, select
 
 from app.config import Settings
 from app.errors import AppError
 from app.main import create_app
-from app.models import JobEvent
-from app.pipeline import diarization, dub
+from app.models import Job, JobEvent, SegmentRow
+from app.pipeline import dub
 from app.pipeline.asr.fake import FakeASR
 from app.pipeline.ocr import Box
 from app.pipeline.translate.base import TranslationContext
 from app.pipeline.translate.fake import FakeTranslator
-from app.pipeline.types import Segment
-from app.schemas import SpeakerTurn
+from app.pipeline.types import DEFAULT_WATERMARK, Segment
 from tests.auth_helpers import login
 
 
@@ -31,7 +29,9 @@ def ctx(data_dir):
         yield c, app.state.worker, settings
 
 
-def upload(c, path, options=None, name="clip.mp4"):
+def upload(c, path, options=None, name="clip.mp4", *, translate=True):
+    if translate:
+        options = {"translation_mode": "separate", **(options or {})}
     data = {"options": json.dumps(options)} if options is not None else {}
     with open(path, "rb") as f:
         return c.post("/api/jobs", files={"file": (name, f, "video/mp4")}, data=data)
@@ -43,16 +43,116 @@ def drain(worker, n=10):
             return
 
 
-def test_a1_upload_to_review(ctx, media):
+def test_rename_video_keeps_extension_and_subtitles(ctx, media):
+    c, worker, _ = ctx
+    jid = upload(c, media["sample"], name="clip.MP4").json()["id"]
+    drain(worker)
+    url = f"/api/jobs/{jid}"
+    before = c.get(f"{url}/segments").json()
+    for title in ("  ", "../clip", "a\\b", "x" * 252):
+        assert c.patch(f"{url}/title", json={"title": title}).status_code == 422
+    result = c.patch(f"{url}/title", json={"title": " Tập 1.2 "}).json()
+    assert result["filename"] == "Tập 1.2.MP4"
+    assert c.get("/api/jobs").json()[0]["filename"] == result["filename"]
+    assert c.get(f"{url}/segments").json() == before
+    assert c.get(f"{url}/details").json()["events"][0]["kind"] == "renamed"
+    assert c.get(f"{url}/video").content == media["sample"].read_bytes()
+
+
+@pytest.mark.parametrize("source", ["audio", "ocr", "compare"])
+def test_recognize_again_replaces_only_after_success_and_invalidates_old_mp4(ctx, media, monkeypatch, source):
+    c, worker, settings = ctx
+    jid = upload(c, media["sample"]).json()["id"]
+    drain(worker)
+    url = f"/api/jobs/{jid}"
+    old = c.get(f"{url}/segments").json()
+    directory = settings.data_dir / jid
+    (directory / "output.mp4").write_bytes(b"old")
+    (directory / "dubbed.mp4").write_bytes(b"old dub")
+    monkeypatch.setattr(worker.asr, "transcribe", lambda _wav: [Segment(0, 100, 900, "重新识别")])
+    monkeypatch.setattr("app.pipeline.ocr.scan", lambda *_a, **_kw: (
+        [Segment(0, 200, 1200, "画面新字")], [(200, 1200, Box(0.2, 0.6, 0.3, 0.1))]))
+    monkeypatch.setattr(worker, "_translator_for", lambda *_: pytest.fail("must not translate"))
+    assert c.post(f"{url}/recognize", json={"source": source}).status_code == 202
+    assert c.post(f"{url}/recognize", json={"source": source}).status_code == 409
+    assert c.get(f"{url}/segments").json() == old
+    drain(worker)
+    if source == "compare":
+        assert c.get(url).json()["status"] == "source_review"
+        assert c.get(f"{url}/segments").json() == old
+        assert c.get(f"{url}/sources").json()["ocr"][0]["zh"] == "画面新字"
+        assert c.post(f"{url}/sources", json={"source": "ocr"}).status_code == 202
+        drain(worker)
+    selected = "audio" if source == "audio" else "ocr"
+    result = c.get(url).json()
+    rows = c.get(f"{url}/segments").json()
+    assert result["status"] == "review" and result["options"]["subtitle_source"] == selected
+    assert rows[0]["zh"] == ("重新识别" if source == "audio" else "画面新字") and rows[0]["vi"] == ""
+    assert c.get(f"{url}/transcripts/{selected}").json() == rows
+    assert result["outputs"] == []
+    assert c.get(f"{url}/download?type=mp4").status_code == 404
+    assert c.get(f"{url}/download?type=dub").status_code == 404
+    if selected == "ocr":
+        assert c.get(f"{url}/tracking").json()[0]["box"]["x"] == 0.2
+    rows[0]["vi"] = "Dịch mới"
+    assert c.put(f"{url}/segments", json=rows).status_code == 200
+    assert c.post(f"{url}/render?subtitles=true&logo=false").status_code == 202
+    drain(worker)
+    assert c.get(url).json()["outputs"] == ["mp4"]
+    assert c.get(f"{url}/download?type=mp4").status_code == 200
+    assert c.get(f"{url}/download?type=dub").status_code == 404
+
+
+def test_recognition_failure_and_compare_can_be_cancelled_without_losing_previous_results(ctx, media, monkeypatch):
+    c, worker, settings = ctx
+    jid = upload(c, media["sample"]).json()["id"]
+    drain(worker)
+    url = f"/api/jobs/{jid}"
+    old = c.get(f"{url}/segments").json()
+    (settings.data_dir / jid / "output.mp4").write_bytes(b"old")
+
+    def fail(_wav):
+        raise AppError("ASR_ERROR", "Nhận dạng lỗi.", 500)
+
+    monkeypatch.setattr(worker.asr, "transcribe", fail)
+    assert c.post(f"{url}/recognize", json={"source": "audio"}).status_code == 202
+    drain(worker)
+    assert c.get(url).json()["status"] == "failed"
+    assert c.get(f"{url}/segments").json() == old
+    assert c.post(f"{url}/recognize/cancel").status_code == 200
+    assert c.get(url).json()["status"] == "review"
+    assert c.get(f"{url}/download?type=mp4").content == b"old"
+    monkeypatch.setattr(worker.asr, "transcribe", lambda _wav: [Segment(0, 0, 1000, "新")])
+    monkeypatch.setattr("app.pipeline.ocr.scan", lambda *_a, **_kw: ([Segment(0, 0, 1000, "字")], []))
+    assert c.post(f"{url}/recognize", json={"source": "compare"}).status_code == 202
+    drain(worker)
+    assert c.get(url).json()["status"] == "source_review"
+    assert c.post(f"{url}/recognize/cancel").status_code == 200
+    assert c.get(f"{url}/segments").json() == old
+    assert c.get(f"{url}/download?type=mp4").content == b"old"
+
+
+@pytest.mark.parametrize("source", ["audio", "ocr"])
+def test_a1_upload_to_review(ctx, media, monkeypatch, source):
     c, w, _ = ctx
-    r = upload(c, media["sample"])
+    monkeypatch.setattr("app.pipeline.ocr.scan", lambda *_a, **_kw: ([Segment(0, 0, 2000, "画面上的文字")], []))
+    with monkeypatch.context() as patch:
+        patch.setattr(w, "_translator_for", lambda *_: pytest.fail("upload must not load a translator"))
+        r = upload(c, media["sample"], None if source == "audio" else {"subtitle_source": source}, translate=False)
+        drain(w)
     assert r.status_code == 201
     jid = r.json()["id"]
     assert r.json()["status"] == "queued"
-    drain(w)
     assert c.get(f"/api/jobs/{jid}").json()["status"] == "review"
     segs = c.get(f"/api/jobs/{jid}/segments").json()
-    assert len(segs) == 3 and segs[0]["vi"] == "[VI] 大家好"
+    assert segs == c.get(f"/api/jobs/{jid}/transcripts/{source}").json()
+    assert segs and all(s["zh"] and not s["vi"] for s in segs)
+    assert not c.get(f"/api/jobs/{jid}/details").json()["has_translation"]
+    assert c.post(f"/api/jobs/{jid}/render").status_code == 422
+    assert c.get(f"/api/jobs/{jid}/download?type=srt").status_code == 404
+    preview = c.post(f"/api/jobs/{jid}/segments/translate-all?translation_mode=joint").json()
+    assert preview["translations"]["0"] == "[VI] " + segs[0]["zh"]
+    assert c.get(f"/api/jobs/{jid}/segments").json() == segs
     assert [j["id"] for j in c.get("/api/jobs").json()] == [jid]
 
 
@@ -127,25 +227,19 @@ def test_exclude_and_edit_timing_for_all_exports(ctx, media, monkeypatch):
     assert "Câu bị loại" in c.get(f"{url}/download?type=srt").text
 
 
-def test_character_voices_are_saved_and_used_per_line(ctx, media, monkeypatch):
-    c, worker, settings = ctx
+def test_dub_ignores_legacy_character_assignments(ctx, media, monkeypatch):
+    c, worker, _ = ctx
     jid = upload(c, media["sample"]).json()["id"]
     drain(worker)
     url = f"/api/jobs/{jid}"
     rows = c.get(f"{url}/segments").json()
     for row, text in zip(rows, ["Xin chào", "Chào bạn", "Tạm biệt"]):
         row["vi"] = text
-    rows[0]["dub_character"] = "female"
-    rows[2]["dub_character"] = "female"
-    characters = [{"id": "female", "name": "Nhân vật nữ", "voice": "Ngọc Trân"}]
-    saved = c.put(f"{url}/character-segments", json={"segments": rows, "characters": characters})
-    assert saved.status_code == 200
-    assert c.get(url).json()["options"]["dub_characters"] == characters
-    assert [row["dub_character"] for row in c.get(f"{url}/segments").json()] == ["female", None, "female"]
-    assert c.put(f"{url}/character-segments", json={"segments": rows, "characters": []}).status_code == 422
-    assert c.get(url).json()["options"]["dub_characters"] == characters
-    invalid = [{**characters[0], "voice": "Không tồn tại"}]
-    assert c.put(f"{url}/character-segments", json={"segments": rows, "characters": invalid}).status_code == 422
+    assert c.put(f"{url}/segments", json=rows).is_success
+    with worker.db.session() as db:
+        job = db.get(Job, jid)
+        job.options = {**job.options, "dub_characters": [{"id": "old", "name": "A", "voice": "Unavailable"}]}
+        db.query(SegmentRow).filter_by(job_id=jid, idx=0).one().dub_character = "old"
 
     calls = []
 
@@ -159,56 +253,8 @@ def test_character_voices_are_saved_and_used_per_line(ctx, media, monkeypatch):
     monkeypatch.setattr(dub, "synthesize", fake_synthesize)
     assert c.post(f"{url}/render", params={"mode": "dub", "voice": "Thiện Minh", "background": "none"}).status_code == 202
     drain(worker)
-    assert calls == [("Ngọc Trân", ["Xin chào", "Tạm biệt"]), ("Thiện Minh", ["Chào bạn"])]
-    assert [line["voice"] for line in c.get(f"{url}/dub-report").json()["lines"]] == [
-        "Ngọc Trân", "Thiện Minh", "Ngọc Trân",
-    ]
-
-    subtitle = settings.data_dir / jid / "output.mp4"
-    subtitle.write_bytes(b"existing subtitle output")
-    characters[0]["voice"] = "Thiện Minh"
-    assert c.put(f"{url}/character-segments", json={"segments": rows, "characters": characters}).status_code == 200
-    assert subtitle.is_file()
-    assert not (settings.data_dir / jid / dub.DUB_OUTPUT).exists()
-    assert c.post(f"{url}/render", params={"mode": "dub", "voice": "Thiện Minh", "background": "none"}).status_code == 202
-    drain(worker)
-    assert calls[-1] == ("Thiện Minh", ["Xin chào", "Tạm biệt"])
+    assert calls == [("Thiện Minh", ["Xin chào", "Chào bạn", "Tạm biệt"])]
     assert [line["voice"] for line in c.get(f"{url}/dub-report").json()["lines"]] == ["Thiện Minh"] * 3
-
-
-def test_speaker_suggestions_do_not_change_saved_subtitles(ctx, media, monkeypatch):
-    c, worker, settings = ctx
-    settings.hf_token = SecretStr("test-secret")
-    jid = upload(c, media["sample"]).json()["id"]
-    url = f"/api/jobs/{jid}"
-    assert c.post(f"{url}/speaker-suggestions").status_code == 409
-    drain(worker)
-    original = c.get(f"{url}/segments").json()
-    seen = []
-    monkeypatch.setattr(diarization, "analyze", lambda src, *, hf_token: seen.append((src, hf_token)) or [
-        SpeakerTurn(speaker="SPEAKER_00", start_ms=100, end_ms=800),
-        SpeakerTurn(speaker="SPEAKER_01", start_ms=1000, end_ms=1800),
-    ])
-    response = c.post(f"{url}/speaker-suggestions")
-    assert response.status_code == 200
-    assert [turn["speaker"] for turn in response.json()] == ["SPEAKER_00", "SPEAKER_01"]
-    assert seen[0][0].name == "input.mp4"
-    assert seen[0][1].get_secret_value() == "test-secret"
-    assert c.get(f"{url}/segments").json() == original
-    assert "dub_characters" not in c.get(url).json()["options"]
-    with worker.model_execution:
-        assert c.post(f"{url}/speaker-suggestions").status_code == 409
-
-
-def test_speaker_analysis_reports_silent_video(ctx, media):
-    c, worker, _ = ctx
-    jid = upload(c, media["silent"], {"subtitle_source": "ocr"}).json()["id"]
-    with worker.db.session() as db:
-        from app.models import Job
-
-        db.get(Job, jid).status = "review"
-    response = c.post(f"/api/jobs/{jid}/speaker-suggestions")
-    assert response.status_code == 422 and response.json()["error"]["code"] == "NO_AUDIO"
 
 
 def test_video_range(ctx, media):
@@ -216,6 +262,51 @@ def test_video_range(ctx, media):
     jid = upload(c, media["sample"]).json()["id"]
     r = c.get(f"/api/jobs/{jid}/video", headers={"Range": "bytes=0-99"})
     assert r.status_code == 206 and len(r.content) == 100
+
+
+def test_translate_all_joint_retries_only_missing_lines(ctx, media, monkeypatch):
+    c, worker, _ = ctx
+    jid = upload(c, media["sample"]).json()["id"]
+    drain(worker)
+    url = f"/api/jobs/{jid}/segments"
+    original = c.get(url).json()
+
+    def joint(lines, terms, context):
+        assert [(s.zh, s.start_ms, s.end_ms) for s in lines] == [
+            (r["zh"], r["start_ms"], r["end_ms"]) for r in original]
+        return ["Một", "", "Ba"]
+
+    def separate(text, terms, context):
+        assert text == original[1]["zh"]
+        assert context.previous == ((original[0]["zh"], "Một"),)
+        return "Hai"
+
+    monkeypatch.setattr(worker.translator, "translate_all", joint)
+    monkeypatch.setattr(worker.translator, "translate", separate)
+    result = c.post(f"{url}/translate-all?translation_mode=joint").json()
+    assert result == {"translations": {"0": "Một", "1": "Hai", "2": "Ba"}, "errors": {}}
+    assert c.get(url).json() == original
+
+
+def test_translate_all_continues_after_request_error_and_empty_result(ctx, media, monkeypatch):
+    c, worker, _ = ctx
+    jid = upload(c, media["sample"]).json()["id"]
+    drain(worker)
+    url = f"/api/jobs/{jid}/segments"
+    original = c.get(url).json()
+
+    def translate(text, terms, context):
+        if text == original[0]["zh"]:
+            raise AppError("DEEPL_API", "Không dịch được câu này.", 502)
+        if text == original[1]["zh"]:
+            return " "
+        return "Câu cuối"
+
+    monkeypatch.setattr(worker.translator, "translate", translate)
+    result = c.post(f"{url}/translate-all").json()
+    assert result["translations"] == {"2": "Câu cuối"}
+    assert set(result["errors"]) == {"0", "1"}
+    assert c.get(url).json() == original
 
 
 def test_translate_one_row_uses_saved_source_and_glossary_without_overwriting(ctx, media, monkeypatch):
@@ -227,8 +318,8 @@ def test_translate_one_row_uses_saved_source_and_glossary_without_overwriting(ct
     original = c.get(url).json()
     assert c.post("/api/glossary", json={"zh": "大家", "vi": "mọi người"}).status_code == 201
     assert c.post(f"{url}/42/translate").status_code == 404
-    still_han = c.post(f"{url}/0/translate")
-    assert still_han.status_code == 422 and still_han.json()["error"]["code"] == "INCOMPLETE_TRANSLATION"
+    monkeypatch.setattr(w.translator, "translate", lambda *_: "Con ếch 433斤")
+    assert c.post(f"{url}/0/translate").json() == {"vi": "Con ếch 433斤"}
 
     def translate(text, terms, context):
         assert text == original[0]["zh"]
@@ -401,7 +492,7 @@ def test_compare_sources_before_translating(ctx, media, monkeypatch, chosen):
         return [Segment(0, 0, 2000, "画面上的文字")], tracked
 
     monkeypatch.setattr("app.pipeline.ocr.scan", scan)
-    jid = upload(c, media["sample"], {"subtitle_source": "compare"}).json()["id"]
+    jid = upload(c, media["sample"], {"subtitle_source": "compare"}, translate=False).json()["id"]
     drain(w)
     url = f"/api/jobs/{jid}"
     assert c.get(url).json()["status"] == "source_review"
@@ -414,7 +505,12 @@ def test_compare_sources_before_translating(ctx, media, monkeypatch, chosen):
     assert c.post(f"{url}/sources", json={"source": chosen}).status_code == 409
     drain(w)
     assert len(ocr_calls) == 1
-    assert c.get(f"{url}/segments").json()[0]["vi"] == "[VI] " + sources[chosen][0]["zh"]
+    rows = c.get(f"{url}/segments").json()
+    assert rows == sources[chosen] and all(not row["vi"] for row in rows)
+    translations = c.post(f"{url}/segments/translate-all").json()["translations"]
+    for row in rows:
+        row["vi"] = translations[str(row["idx"])]
+    assert c.put(f"{url}/segments", json=rows).is_success
     assert c.post(f"{url}/render").status_code == 202
     drain(w)
     assert c.get(url).json()["status"] == "done"
@@ -498,6 +594,73 @@ def test_translation_mode_is_chosen_before_translating(ctx, media, monkeypatch):
     assert chosen.status_code == 202 and chosen.json()["options"]["translation_mode"] == "joint"
     drain(w)
     assert c.get(f"{url}/segments").json()[0]["vi"] == "[VI] 画面上的文字"
+
+
+def test_watermark_both_exports_and_disable(ctx, tmp_path, monkeypatch):
+    c, worker, settings = ctx
+    source = tmp_path / "black.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=black:s=360x640:r=10:d=2",
+                    "-c:v", "libx264", str(source)], check=True)
+    monkeypatch.setattr("app.pipeline.ocr.scan", lambda *_args, **_kw: ([Segment(0, 0, 500, "你好")], []))
+    job = upload(c, source, {"subtitle_source": "ocr", "subtitle_placement": "normal"}).json()
+    assert job["options"]["watermark"] == DEFAULT_WATERMARK
+    drain(worker)
+    url = f"/api/jobs/{job['id']}"
+    rows = c.get(f"{url}/segments").json()
+    rows[0]["vi"] = "Chào"
+    assert c.put(f"{url}/segments", json=rows).status_code == 200
+
+    def synthesize(work, *_args):
+        with wave.open(str(work / "line-0.wav"), "wb") as clip:
+            clip.setparams((1, 2, dub.RATE, 0, "NONE", "not compressed"))
+            clip.writeframes(b"\x10\x20" * (dub.RATE // 5))
+
+    monkeypatch.setattr(dub, "synthesize", synthesize)
+
+    def frame(mode, filename, at="1.5", **layers):
+        assert c.post(f"{url}/render", params={"mode": mode, "background": "none", **layers}).status_code == 202
+        drain(worker)
+        assert c.get(url).json()["status"] == "done"
+        return subprocess.check_output([
+            "ffmpeg", "-v", "error", "-ss", at, "-i", str(settings.data_dir / job["id"] / filename),
+            "-frames:v", "1", "-pix_fmt", "gray", "-f", "rawvideo", "pipe:1",
+        ])
+
+    for mode, filename in [("subtitle", "output.mp4"), ("dub", dub.DUB_OUTPUT)]:
+        pixels = frame(mode, filename)
+        assert len(pixels) == 360 * 640
+        assert 70 < max(pixels[y * 360 + x] for y in range(50) for x in range(300, 360)) < 190
+        assert max(pixels[360 * 50:]) < 10
+    assert c.get(f"{url}/video").content == source.read_bytes()
+    assert "TikTok" not in c.get(f"{url}/download?type=srt").text
+    for mode, captions, logo in [("dub", True, True), ("dub", True, False), ("dub", False, False),
+                                 ("subtitle", False, True), ("subtitle", True, False)]:
+        filename = dub.DUB_OUTPUT if mode == "dub" else "output.mp4"
+        pixels = frame(mode, filename, "0.2", subtitles=captions, logo=logo)
+        assert (max(pixels[:360 * 50]) > 60) == logo
+        assert (max(pixels[360 * 50:]) > 100) == captions
+        kind = "dub" if mode == "dub" else "mp4"
+        assert c.get(url).json()["options"][f"{kind}_layers"] == {"subtitles": captions, "logo": logo}
+        if mode == "dub":
+            audio = subprocess.check_output(["ffmpeg", "-v", "error", "-i", str(settings.data_dir / job["id"] / filename),
+                                             "-map", "0:a:0", "-f", "s16le", "pipe:1"])
+            assert any(audio)
+        if mode == "dub" and captions and logo:
+            assert c.get(f"{url}/download?type=dub").content == (settings.data_dir / job["id"] / filename).read_bytes()
+            moved = c.patch(f"{url}/options", json={"subtitle_bottom_pct": 20}).json()
+            assert "dub" not in moved["outputs"]
+    assert c.post(f"{url}/render?subtitles=false&logo=false").status_code == 422
+    assert c.get(url).json()["options"]["watermark"] == job["options"]["watermark"]
+    changed = c.patch(f"{url}/options", json={"watermark": ""}).json()
+    assert changed["outputs"] == [] and changed["options"]["watermark"] == ""
+    assert max(frame("subtitle", "output.mp4")) < 10
+    assert max(frame("dub", dub.DUB_OUTPUT)) < 10
+
+    def video_stream(path):
+        return subprocess.check_output(["ffmpeg", "-v", "error", "-i", str(path), "-map", "0:v:0",
+                                        "-c:v", "copy", "-f", "h264", "pipe:1"])
+
+    assert video_stream(settings.data_dir / job["id"] / dub.DUB_OUTPUT) == video_stream(source)
 
 
 def test_ocr_only_can_render_at_fixed_position(ctx, media, monkeypatch):

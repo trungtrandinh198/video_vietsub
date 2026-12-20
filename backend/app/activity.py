@@ -8,14 +8,16 @@ STEP_LABEL = {
     "transcribing": "Nhận dạng tiếng Trung",
     "source_review": "Đã nhận dạng, chờ chọn nguồn",
     "translating": "Dịch sang tiếng Việt",
-    "review": "Đã dịch xong, chờ duyệt",
+    "review": "Đã có nội dung, sẵn sàng chỉnh sửa",
 }
 
 
 def export_label(options: dict) -> str:
+    layers = options.get("render_layers", {})
     if options.get("render_mode") == "dub":
-        return f"MP4 lồng tiếng · {options['dub_voice']}"
-    return "MP4 phụ đề"
+        label = "MP4 phụ đề + lồng tiếng" if layers.get("subtitles") else "MP4 lồng tiếng"
+        return f"{label} · {options['dub_voice']}"
+    return "MP4 phụ đề" if layers.get("subtitles", True) else "MP4 logo"
 
 
 def record(db: Session, job_id: str, kind: str, message: str, detail: str | None = None) -> None:

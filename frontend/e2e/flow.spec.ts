@@ -18,20 +18,22 @@ test("E1: tải lên → sửa phụ đề → chèn → tải về", async ({ p
   await page.getByTestId("upload-input").setInputFiles(sample);
   await page.getByTestId("start-button").click();
 
-  // chờ dịch xong thì bảng phụ đề hiện ra
   await expect(page.getByTestId("segment-row")).toHaveCount(3, { timeout: 30_000 });
   await expect(page.getByTestId("job-status")).toHaveText("Chờ duyệt phụ đề");
 
   const first = page.getByTestId("vi-input").first();
+  await expect(first).toHaveValue("");
+  await page.getByRole("button", { name: "Dịch tất cả" }).click();
+  await page.getByRole("dialog", { name: "Xác nhận dịch phụ đề" }).getByRole("button", { name: "Bắt đầu dịch" }).click();
+  await expect(first).not.toHaveValue("");
   await first.fill("Xin chào các bạn");
   await expect(page.getByText("Có thay đổi chưa lưu")).toBeVisible();
   await page.getByTestId("save-button").click();
   await expect(page.getByText("Đã lưu.")).toBeVisible();
 
-  await page.getByTestId("render-button").click();
+  await page.getByLabel("Thêm lồng tiếng").uncheck();
+  const [dl] = await Promise.all([page.waitForEvent("download", { timeout: 60_000 }), page.getByTestId("render-button").click()]);
   await expect(page.getByTestId("download-mp4")).toBeVisible({ timeout: 60_000 });
-
-  const [dl] = await Promise.all([page.waitForEvent("download"), page.getByTestId("download-mp4").click()]);
   const path = await dl.path();
   expect(statSync(path).size).toBeGreaterThan(1000);
 

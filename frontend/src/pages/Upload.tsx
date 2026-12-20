@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { createJob, DEFAULT_OPTIONS, type Options } from "../api/client";
-import { TranslationModeSelect } from "../components/TranslationModeSelect";
 import { Icon } from "../components/Icon";
 import { hasAllowedExt } from "../lib";
 
@@ -43,7 +42,7 @@ export function Upload() {
       <header className="space-y-2">
         <p className="eyebrow">Bắt đầu dự án mới</p>
         <h1 className="page-title">Tải video tiếng Trung lên</h1>
-        <p className="max-w-2xl text-sm leading-6 text-slate-500">Chọn video, thiết lập nguồn nội dung và để ứng dụng chuẩn bị bản dịch cho bạn duyệt.</p>
+        <p className="max-w-2xl text-sm leading-6 text-slate-500">Ứng dụng chỉ lấy nội dung tiếng Trung và mốc thời gian. Bạn chọn cách dịch và bắt đầu dịch trong trình chỉnh sửa.</p>
       </header>
       <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_260px]">
       <div className="surface min-w-0 p-5 sm:p-7">
@@ -76,15 +75,11 @@ export function Upload() {
               setOptions({ ...options, subtitle_source: source });
             }
           }} className="field w-full">
-            <option value="audio">Nghe lời thoại rồi dịch</option>
-            <option value="ocr">Chỉ đọc chữ phụ đề trên video rồi dịch (macOS)</option>
-            <option value="compare">Lấy cả lời thoại và chữ trên video, chọn bản trước khi dịch (macOS)</option>
+            <option value="audio">Nhận dạng lời thoại (ASR)</option>
+            <option value="ocr">Đọc chữ phụ đề trên video (OCR)</option>
+            <option value="compare">Lấy cả hai để so sánh và chọn nguồn</option>
           </select>
         </label>
-        <div className="sm:col-span-2">
-          <TranslationModeSelect value={options.translation_mode ?? "separate"}
-            onChange={(translation_mode) => setOptions({ ...options, translation_mode })} />
-        </div>
         <label className="block">
           <span className="mb-1 block text-stone-600">Cỡ chữ phụ đề</span>
           <input type="number" min={10} max={60} value={options.font_size} aria-label="Cỡ chữ"
@@ -131,7 +126,7 @@ export function Upload() {
         <ol className="space-y-4">
           {[
             ["01", "Chọn video", "Tải tệp và chọn nguồn nội dung."],
-            ["02", "Duyệt bản dịch", "Kiểm tra câu chữ và thời gian."],
+            ["02", "Dịch trong trình chỉnh sửa", "Chọn cách dịch hoặc dán bản SRT tiếng Việt."],
             ["03", "Xuất kết quả", "Tạo phụ đề hoặc bản lồng tiếng."],
           ].map(([number, title, detail]) => (
             <li key={number} className="flex gap-3">

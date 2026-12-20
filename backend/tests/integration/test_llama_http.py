@@ -68,7 +68,8 @@ def test_llama_backend_end_to_end(data_dir, media, monkeypatch, backend):
             login(c)
             c.post("/api/glossary", json={"zh": "大家", "vi": "mọi người"})
             with open(media["sample"], "rb") as f:
-                jid = c.post("/api/jobs", files={"file": ("a.mp4", f, "video/mp4")}).json()["id"]
+                jid = c.post("/api/jobs", files={"file": ("a.mp4", f, "video/mp4")},
+                             data={"options": '{"translation_mode":"separate"}'}).json()["id"]
             while app.state.worker.run_once():
                 pass
             segs = c.get(f"/api/jobs/{jid}/segments").json()

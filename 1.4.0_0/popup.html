@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Douyin Scraper & Download v1.4.0 by Dung Chan</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+<header class="hdr">
+  <div class="logo"></div>
+  <div class="title" data-i18n="title.initial">
+    Click Quét để bắt đầu.
+  </div>
+  <select id="langSelect" style="margin-left:auto;background:#151821;color:#e7e9ee;border:1px solid #2a2f43;border-radius:6px;padding:2px 6px;">
+    <option value="vi">Vietnamese</option>
+    <option value="en">English</option>
+  </select>
+</header>
+
+<section class="card">
+  <h3 data-i18n="errors.title">Các lỗi thường gặp khi sử dụng</h3>
+  <ol>
+    <li data-i18n="errors.item1">
+      <b>Không đúng trang:</b> hãy mở <code>https://www.douyin.com/user/&lt;sec_user_id&gt;</code>.
+    </li>
+    <li data-i18n="errors.item2">
+      <b>Chưa đăng nhập:</b> để có thể tải trọn vẹn tất cả các video trên kênh, vui lòng đăng nhập để lấy cookie hợp lệ.
+    </li>
+    <li data-i18n="errors.item3">
+      <b>Truy cập nhiều lần:</b> hệ thống tạm thời chặn, thử lại sau vài giây.
+    </li>
+  </ol>
+</section>
+
+<section class="card" id="resultCard" hidden>
+  <h3 data-i18n="results.title">Hiển thị kết quả:</h3>
+  <div id="stats" data-i18n="results.statsEmpty">Đã quét: 0 video.</div>
+  <div id="list" class="list"></div>
+</section>
+
+<section class="card">
+  <h3 data-i18n="about.title">Scraper & Download Video Douyin v1.4.0</h3>
+  <ol>
+    <li data-i18n="about.author"><b>Tác giả:</b> Dung Chan.</li>
+    <li data-i18n="about.email">
+      <b>Email:</b> <a href="mailto:odaycowibu@gmail.com">odaycowibu@gmail.com</a>.
+    </li>
+    <li data-i18n="about.donate">
+      <b>Ủng hộ tác giả:</b> TPBank - 03844212301.
+    </li>
+  </ol>
+  <div class="donate-img">
+    <img src="https://img.vietqr.io/image/TPB-03844212301-print.png" alt="Ủng hộ tác giả" />
+  </div>
+</section>
+
+<footer class="actions">
+  <button id="scanBtn" class="btn primary" data-i18n="buttons.scan">Quét</button>
+  <button id="copyBtn" class="btn" disabled data-i18n="buttons.copy">Sao chép</button>
+  <button id="downloadBtn" class="btn" disabled data-i18n="buttons.download">Tải tất cả</button>
+  <button id="stopBtn" class="btn danger" disabled data-i18n="buttons.stop">Dừng</button>
+</footer>
+<script src="popup.js" defer></script>
+</body>
+</html>

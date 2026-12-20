@@ -1,6 +1,6 @@
 # video-sub: dịch phụ đề video Trung → Việt (chạy local)
 
-Tải video tiếng Trung → tách âm thanh → nhận dạng → dịch → duyệt/sửa → chèn phụ đề → tải MP4 và SRT.
+Tải video → nhận dạng tiếng Trung và mốc thời gian → chọn cách dịch trong trình chỉnh sửa hoặc dán SRT → duyệt/sửa → xuất MP4 và SRT.
 Đặc tả đầy đủ: `SPEC.md`. Quyết định ngoài đặc tả: `DECISIONS.md`.
 
 ## Trạng thái
@@ -102,9 +102,39 @@ Test trình duyệt: `npx playwright install chromium` rồi `npm run e2e`.
 
 ## Quản lý video và lịch sử
 
+Bấm biểu tượng bút cạnh tên video trong danh sách, trang chi tiết hoặc trình sửa phụ đề. Nhập tên mới rồi bấm ✓ hoặc Enter để lưu, × hoặc Esc để hủy. Đuôi tệp, video gốc và phụ đề được giữ nguyên.
+
 Vào **Quản lý video** để tìm theo tên, lọc trạng thái, mở trình chỉnh sửa, thử lại hoặc xóa. Bấm **Chi tiết** để xem video gốc, thời lượng, dung lượng, nguồn phụ đề, nội dung ASR/OCR đã tạo, bản dịch tiếng Việt hiện tại và các tệp có thể tải. Dùng **Làm mới** để xem tiến trình và phát sinh mới mà không cần rời trang.
 
 Nhật ký hoạt động được lưu trong MySQL: tải lên, các bước nhận dạng/dịch, chọn nguồn, lưu chỉnh sửa, thay đổi tùy chọn, xuất MP4 phụ đề/lồng tiếng, lỗi và thử lại. Video cũ vẫn xem được dữ liệu hiện có; các thao tác trước lúc cập nhật không có nhật ký để khôi phục. Nhật ký không lưu các phiên bản phụ đề cũ. Xóa video sẽ xóa cả nhật ký và các tệp của video đó.
+
+## Tải video Douyin / RedNote
+
+Vào **Douyin / RedNote**, dán link hoặc toàn bộ nội dung chia sẻ có một link rồi bấm **Tải video**. Hỗ trợ link Douyin dạng `/video/ID`, `/jingxuan?modal_id=ID`, link rút gọn `v.douyin.com` và link RedNote dạng `/discovery/item/ID`. Google Chrome phải được cài trên máy chạy backend. Máy chủ tự chạy Chrome ở chế độ nền, kể cả khi bạn truy cập web từ điện thoại.
+
+Trình tải dùng phiên Chrome tạm, không sử dụng hồ sơ đăng nhập. Video mà nền tảng không cho truy cập ẩn danh có thể không tải được. Hồ sơ RedNote cũ trong `DATA_DIR/rednote_chrome`, nếu đã tạo, không còn được sử dụng hoặc tự động xóa; thư mục này có thể chứa thông tin đăng nhập và cần được bảo vệ.
+
+Trong danh sách **Video đã tải**, bấm **Chuyển sang dịch** để tạo công việc mới và mở trang xử lý. Video được sao chép trên máy chủ, giữ nguyên bản đã tải; công việc mặc định nhận dạng lời thoại và việc dịch được bắt đầu trong trình chỉnh sửa.
+
+Bấm **Xóa** trong danh sách và xác nhận để xóa file đã tải khỏi máy chủ. Những công việc dịch đã tạo từ video vẫn được giữ lại.
+
+Để dùng trên điện thoại cùng mạng, truy cập `http://<IP-LAN-của-máy-chạy-backend>:8000`, đăng nhập rồi chọn **Douyin / RedNote**. Máy chủ cần cho phép kết nối tới cổng ứng dụng trong tường lửa.
+
+Video hoàn tất được lưu vào `DATA_DIR/douyin_downloads` và hiện trong danh sách riêng, có thể tải về máy. Danh sách không tự tạo công việc phụ đề. Chỉ tải nội dung bạn có quyền sử dụng; bài đăng ảnh và file trên 512 MB chưa được hỗ trợ. Các nền tảng có thể thay đổi hoặc từ chối yêu cầu.
+
+### API tải video cho macOS Shortcuts
+
+Tạo khóa ngẫu nhiên bằng `python -c "import secrets; print(secrets.token_urlsafe(32))"`, đặt giá trị vào `SHORTCUT_API_KEY` trong `backend/.env`, rồi khởi động lại ứng dụng. Khóa phải có ít nhất 32 ký tự; không chia sẻ khóa. API yêu cầu header `Authorization: Bearer <khóa>` cho **mọi** yêu cầu, kể cả tải MP4. Dùng HTTPS khi truyền qua mạng không tin cậy; không công khai ứng dụng HTTP ra Internet.
+
+Để chờ tải xong trong một yêu cầu, gửi `POST /api/shortcuts/downloads/wait`, header `Content-Type: application/json`, body `{"url":"<link hoặc nội dung chia sẻ>"}`. Phản hồi HTTP 200 gồm `task_id`, `status: "completed"` và `download_url`. Sau đó gọi `GET` tới `download_url` với cùng header `Authorization` để lấy MP4. Máy chủ chờ tối đa 15 phút; lỗi tải trả 502, hết thời gian chờ trả 504 kèm mã tác vụ trong thông báo. Tác vụ có thể vẫn tiếp tục chạy sau khi hết thời gian chờ hoặc client ngắt kết nối. Shortcuts hoặc proxy có thể ngắt kết nối sớm hơn; khi đó dùng API bất đồng bộ dưới đây.
+
+API bất đồng bộ:
+
+1. Gửi `POST /api/shortcuts/downloads`, header `Content-Type: application/json`, body `{"url":"<link hoặc nội dung chia sẻ>"}`. Phản hồi HTTP 202 chứa `task_id` và `status`.
+2. Gọi `GET /api/shortcuts/downloads/<task_id>` mỗi vài giây. Khi `status` là `completed`, phản hồi có `download_url`; khi `failed`, đọc `message`. Các trạng thái đang chạy là `starting`, `waiting`, `downloading`.
+3. Gọi `GET` tới `download_url` với cùng header `Authorization` để lấy file MP4. Link không chứa khóa và không mở được nếu thiếu header.
+
+Trong Shortcuts, dùng **Lấy nội dung URL** để gửi JSON và đọc từ điển kết quả, lặp bước kiểm tra trạng thái với **Chờ**, rồi dùng **Lấy nội dung URL** và **Lưu tệp** cho MP4. Dùng địa chỉ IP hoặc tên máy chủ mà máy Mac truy cập được thay cho `localhost` nếu máy chủ chạy ở máy khác. Chỉ một lần tải được chạy cùng lúc; API trả 409 khi bận. Video đã tải được dùng lại. Trạng thái 100 tác vụ gần nhất chỉ lưu trong bộ nhớ và mất khi khởi động lại; file MP4 vẫn được giữ.
 
 ## Cài đặt → Quản lý model
 
@@ -113,66 +143,105 @@ Trên Mac, khởi động bằng `./start.sh --models`, rồi vào **Cài đặt
 - Whisper lưu tại `backend/data/models`; Ollama do script khởi động dùng `backend/data/models/ollama`; VieNeu Turbo dùng `backend/data/models/vieneu`.
 - Ô tên/link nhận tên model hoặc link `https://ollama.com/library/...` **có trong danh mục**, không tải từ URL tùy ý. Chưa hỗ trợ gói GGUF/Hugging Face tùy ý, Ollama máy khác hoặc VieNeu Nano.
 - Trên máy không dùng launcher Mac, chuẩn bị `whisper-cli`, `uv` và Ollama riêng. Chạy Ollama local ở host/cổng tương ứng với `LLM_BASE_URL`, đặt `OLLAMA_MODELS` vào thư mục dự án như cấu hình thủ công ở trên. OCR trên Windows dùng Tesseract thay cho Apple Vision; Linux chưa hỗ trợ OCR.
-- Mặc định được lưu trong cơ sở dữ liệu và chỉ áp dụng cho video tải lên sau. Video đã tải giữ lựa chọn của nó; các bước nhận dạng/dịch/xuất đã ghi sẽ hiện model trong **Chi tiết video**. Có thể gỡ model phụ không còn dùng; các model dự phòng của launcher không gỡ bằng giao diện. Không xóa phụ đề hoặc MP4 khi gỡ model. Nếu mở lại công việc cũ để xử lý bằng model đã gỡ, hãy cài lại model đó.
+- Mặc định được lưu trong cơ sở dữ liệu. Model local mặc định áp dụng cho video tải lên sau; DeepL và nguồn lồng tiếng có thể áp dụng cho video cũ như mô tả bên dưới. Các bước nhận dạng/dịch/xuất đã ghi sẽ hiện model trong **Chi tiết video**. Có thể gỡ model phụ không còn dùng; các model dự phòng của launcher không gỡ bằng giao diện. Không xóa phụ đề hoặc MP4 khi gỡ model. Nếu mở lại công việc cũ để xử lý bằng model đã gỡ, hãy cài lại model đó.
+
+## Logo chữ trên video
+
+Trong trình sửa, ô **Logo chữ** mặc định là **TikTok: @odaydethuong**. Sửa riêng cho từng video (tối đa 80 ký tự). Bỏ chọn **Thêm logo** để tắt mà không xóa nội dung. Logo trắng mờ ở góc trên bên phải suốt video. Video gốc và SRT không đổi. Lưu nội dung logo mới sẽ gỡ cả hai bản xuất cũ.
+
+## Theo dõi hạn mức API
+
+**Cài đặt → Model và API → Hạn mức API** đọc số liệu khi mở trang hoặc bấm **Làm mới** từng dịch vụ, không gửi văn bản dịch hay tạo giọng. DeepL (`GET /v2/usage`) tính ký tự của tài khoản theo kỳ và có thể cập nhật trễ vài phút. VieNeu (`GET /api/v1/balance`) hiển thị token theo gói được báo cáo, hạn ngày/tuần nếu có, số dùng được ngay và tối đa cho một yêu cầu. Đây là số liệu của nhà cung cấp, không chỉ riêng video trong ứng dụng.
+
+Gemini đọc hạn mức Google Cloud Service Usage và các mẫu sử dụng `ratev2/net_usage` từ Cloud Monitoring, nếu dự án có cung cấp. Các mẫu có thể trễ, không đầy đủ và không tự ghép thành số còn lại. Thiết lập `GEMINI_QUOTA_PROJECT_ID` trong `backend/.env`, cài lại `backend/requirements.txt`, bật Service Usage API và Cloud Monitoring API cho dự án, và cấu hình [Application Default Credentials](https://cloud.google.com/docs/authentication/provide-credentials-adc) cho tiến trình backend. Tài khoản cần quyền `serviceusage.quotas.get` và `monitoring.timeSeries.list` trên dự án; chỉ API key Gemini không đủ. Ví dụ đăng nhập cục bộ bằng `gcloud auth application-default login` nếu đã cài Google Cloud CLI. Không dán khóa hoặc tệp xác thực vào giao diện hay chat. Khởi động lại backend sau khi cấu hình. [AI Studio Usage](https://aistudio.google.com/usage) vẫn là nơi xem số liệu Gemini chính thức nếu Cloud Monitoring không cung cấp chỉ số tương ứng.
+
+## Dịch Trung → Việt bằng Google Gemini
+
+Đặt `GEMINI_API_KEY` trong `backend/.env`, khởi động lại backend rồi vào **Cài đặt → Model và API → Dịch Trung → Việt → Google Gemini**. Riêng Gemini, ứng dụng ưu tiên khóa trong tệp nếu không trống; nếu thiếu hoặc trống thì dùng biến môi trường. Chọn model Flash-Lite, Flash hoặc Pro trong danh sách, bấm **Dịch thử** với một câu mẫu rồi **Dùng mặc định**. Mỗi model được kiểm tra riêng. Đổi lựa chọn trong danh sách chưa thay đổi mặc định. Dịch thử và dịch thật đều dùng hạn mức Google Gemini API, có thể phát sinh phí tùy model.
+
+Mọi model Gemini đều nhận chỉ dẫn tự phân biệt tiếng Trung phổ thông (Quan Thoại) và tiếng Quảng Đông theo từng dòng phụ đề, kể cả chữ giản thể hoặc phồn thể, rồi dịch sang tiếng Việt. Chỉ dẫn này áp dụng cho văn bản, không thay đổi bước nhận dạng âm thanh.
+
+**Google Gemini 4 Hydrogen** (`gemini-4-hydrogen`) dùng `POST /v1beta/interactions` với `store: false`. Các model Gemini khác vẫn dùng `generateContent`. Dùng **Dịch thử** để xác nhận khóa có quyền sử dụng model đã chọn.
+
+Nếu Google trả HTTP 503, ứng dụng thử lại tối đa hai lần trên cùng model, mặc định chờ 1 rồi 2 giây. Nếu Google yêu cầu chờ quá 10 giây, ứng dụng báo lỗi thay vì giữ lượt dịch.
+
+Ứng dụng gửi văn bản phụ đề, các câu trước và thuật ngữ liên quan đến Google, không gửi video. Gemini áp dụng cho lượt dịch tiếp theo, kể cả dịch từng câu, dịch lại tất cả và thử lại video cũ. Không tự chuyển sang DeepL hay chạy model local nếu Gemini lỗi.
+
+## Dịch Trung → Việt bằng DeepL
+
+Đặt `DEEPL_API_KEY` trong `backend/.env`, khởi động lại và vào **Cài đặt → Dịch Trung → Việt → DeepL API → Dịch thử → Dùng mặc định**. Khóa Free có đuôi `:fx`, khóa Pro dùng máy chủ Pro. Dịch thử gửi một câu mẫu và dùng hạn mức API. Khi DeepL là mặc định, mọi lượt dịch phụ đề mới đều dùng DeepL, kể cả video cũ, thử lại và dịch từng dòng. Lượt đang dịch không đổi. `--models` vẫn khởi động dịch vụ Ollama nhưng dịch qua DeepL không nạp Gemma hoặc Qwen. Chạy thử model local bằng tay vẫn nạp model đó.
+
+DeepL nhận văn bản tiếng Trung (`ZH`), ngữ cảnh và thuật ngữ khớp để dịch sang tiếng Việt (`VI`), không nhận video hay âm thanh. Dịch chung gửi tối đa 40 dòng mỗi lần theo thứ tự, kèm nội dung đoạn làm ngữ cảnh. Thuật ngữ chỉ là gợi ý, không phải bảng thuật ngữ bắt buộc của DeepL. Nếu hết hạn mức hoặc lỗi API, ứng dụng báo lỗi, không tự chuyển sang model local.
+
+Tải lên trên giao diện chỉ nhận dạng nội dung, không gọi API dịch. Trong **Nội dung phụ đề**, chọn **Từng câu** hoặc **Theo ngữ cảnh** rồi bấm **Dịch tất cả**. Nếu đã có bản dịch, nút đổi thành **Dịch lại tất cả**. Cả hai dùng bộ dịch mặc định hiện tại, không chạy lại ASR/OCR. Bạn cũng có thể dịch một dòng, tự nhập hoặc dán SRT. Dòng lỗi hoặc không có kết quả giữ nguyên bản nháp. Kiểm tra rồi bấm **Lưu**. Chữ Hán còn sót (ví dụ `433斤`) được cảnh báo màu vàng để sửa trước khi lồng tiếng.
+
+Chọn **Toàn bộ video (Gemini)** để gửi tất cả câu gốc, mốc thời gian đã lưu và thuật ngữ liên quan tới Google Gemini trong một yêu cầu dịch, không chia đoạn. Cần đặt Gemini làm bộ dịch mặc định; không tự chuyển từ DeepL hoặc model local. Lưu các mốc vừa sửa trước khi dịch. Video dài có thể vượt giới hạn model, mất nhiều thời gian hoặc tốn nhiều hạn mức; nếu Gemini lỗi hoặc trả thiếu dòng thì bản nháp giữ nguyên, không tự chia đoạn. Có thể chọn **Theo ngữ cảnh** để dịch theo từng đoạn thay thế. Kết quả vẫn cần kiểm tra.
+
+Khi bấm **Dịch tất cả** hoặc **Dịch lại tất cả**, cửa sổ xác nhận có ô **Hướng dẫn thêm** tùy chọn, ví dụ “Đây là tiếng Quảng Đông, dùng cách xưng hô tự nhiên”. Hướng dẫn chỉ gửi cho Gemini trong lượt dịch đó và không lưu vào video; hỗ trợ cả ba cách dịch. Với DeepL hoặc model local, để trống ô này. Lệnh dịch lại từng dòng không dùng hướng dẫn trong cửa sổ này.
+
+API `POST /api/jobs` mặc định chỉ nhận dạng. Để tương thích với các tích hợp cần dịch tự động, truyền rõ `translation_mode` là `separate` hoặc `joint` trong `options` (hoặc khi chọn nguồn nếu lấy cả hai).
+
+Bạn có thể dịch lại bằng DeepL hoặc Gemini khi máy đang xử lý video khác. Mỗi lần chỉ nhận một yêu cầu dịch lại thủ công qua API để tránh gửi trùng. Khi dùng model local, hãy đợi model rảnh.
+
+## Sao chép và dán phụ đề SRT
+
+Trong **Nội dung phụ đề**, bấm **SRT** (biểu tượng sao chép) rồi **Sao chép bản Trung** để dịch bên ngoài. Yêu cầu giữ nguyên số thứ tự, mốc thời gian và dòng trống giữa các đoạn. Bên **SRT tiếng Việt**, bấm **Chọn hết để dán**, nhấn ⌘V hoặc Ctrl+V, rồi **Áp dụng vào bản nháp**. Kiểm tra bảng trước khi bấm **Lưu**. Các dòng đã loại được bỏ qua ở cả hai bên; thời gian và tốc độ lồng tiếng không thay đổi.
+
+## Tốc độ xuất MP4
+
+Trong **Cài đặt → Model và API → Xuất video MP4**, chọn **Nhanh** (mặc định) để dùng Apple VideoToolbox trên Mac cho cả phụ đề và lồng tiếng. Khi chỉ lồng tiếng, không thêm phụ đề hay logo, chế độ này sao chép trực tiếp hình H.264 yuv420p. Nếu bước xuất nhanh lỗi, ứng dụng ghi log rồi thử lại bằng CPU, không tạo lại giọng. **Chất lượng cao** luôn dùng x264 CRF 20 như trước. Thiết lập áp dụng khi bắt đầu lượt xuất tiếp theo, kể cả video cũ.
+
+## Lồng tiếng bằng VieNeu Cloud v4
+
+Bấm **Giọng lồng tiếng** để tìm theo tên, vùng miền hoặc mô tả, có thể gõ không dấu. Chọn bằng chuột hoặc ↑/↓ và Enter. Trình duyệt nhớ giọng chính vừa chọn riêng cho local và Cloud. Mỗi lần xuất dùng một giọng cho toàn bộ video, kể cả khi xuất lại video cũ từng phân vai. Bản MP4 cũ không tự thay đổi.
+
+Mặc định tạo giọng trên máy. Để dùng [VieNeu Cloud](https://docs.vieneu.io/llms.txt), đặt `VIENEU_KEY` trong `backend/.env`, khởi động lại rồi vào **Cài đặt → Lồng tiếng Việt → VieNeu Cloud v4 → Kiểm tra kết nối → Dùng mặc định**. Kiểm tra chỉ truy vấn danh mục giọng, không tạo lời đọc. Chọn lại **VieNeu-TTS v3 Turbo** để dùng máy local. Riêng nguồn lồng tiếng áp dụng cho lần tạo tiếp theo trên cả video cũ; mở lại trình sửa sau khi đổi. Bản đang xuất giữ nguồn đã chọn.
+
+Khi tạo MP4 lồng tiếng, máy chủ gửi từng câu tiếng Việt cần đọc và giọng đã chọn đến `https://api.vieneu.io/api/v1/audio/speech` qua HTTPS, **tính phí theo ký tự**. Không gửi video hoặc âm thanh gốc. Danh mục v4 lấy từ API; chọn lại nếu giọng cũ không còn được hỗ trợ. Câu đã tạo được lưu riêng theo video, nguồn giọng, giọng và nội dung. Nếu API lỗi, ứng dụng báo lỗi, không tự chuyển sang model local. Nhận dạng, dịch, tách nền và ghép video vẫn chạy như trước; chọn giảm âm nền hoặc tắt âm gốc nếu không muốn chạy model tách nền.
 
 ## Chỉnh vị trí phụ đề
 
-Trong bảng phụ đề, sửa trực tiếp **Bắt đầu** và **Kết thúc** bằng `mm:ss.mmm` hoặc `hh:mm:ss.mmm`, hoặc dừng video và bấm **Dùng mốc video** ở ô tương ứng. Các dòng phải theo thứ tự, không chồng lấn và mốc đã sửa không vượt quá thời lượng video. Chọn **Loại dòng này** để bỏ dòng khỏi SRT, MP4 phụ đề và lời lồng tiếng; dòng vẫn được lưu để bỏ chọn và dùng lại. Với OCR theo vị trí, vùng chữ gốc trong khoảng thời gian bị loại sẽ không bị che. Thay đổi có hiệu lực sau khi lưu và xuất lại MP4; âm thanh hoặc chữ đã có sẵn trong video gốc không tự bị xóa.
+Trong bảng phụ đề, sửa trực tiếp **Bắt đầu** và **Kết thúc** bằng `mm:ss.mmm` hoặc `hh:mm:ss.mmm`, hoặc dừng video và bấm biểu tượng đồng hồ ở ô tương ứng. Các dòng phải theo thứ tự, không chồng lấn và mốc đã sửa không vượt quá thời lượng video. Bấm mũi tên tròn để dịch lại một dòng, mắt gạch để loại dòng khỏi SRT, MP4 phụ đề và lời lồng tiếng, hoặc dấu tích để bật lại. Với OCR theo vị trí, vùng chữ gốc trong khoảng thời gian bị loại sẽ không bị che. Thay đổi có hiệu lực sau khi lưu và xuất lại MP4; âm thanh hoặc chữ đã có sẵn trong video gốc không tự bị xóa.
 
-Trong trang duyệt, phát video hoặc bấm vào một dòng phụ đề để xem bản dịch tiếng Việt ngay tại đoạn đó. Kéo thanh **Vị trí phụ đề** bên dưới video để chỉnh vị trí; giá trị càng lớn thì chữ càng lên cao. Bấm **Lưu** để giữ vị trí theo từng video, hoặc **Chèn phụ đề** để tự lưu và xuất MP4. Nếu MP4 đã xuất trước đó, hãy chèn lại để áp dụng vị trí mới. File SRT không lưu vị trí hiển thị.
+Trong trình chỉnh sửa, mở **Nhận dạng lại nội dung / tạo lại SRT**, chọn lời thoại (ASR), chữ trên video (OCR) hoặc cả hai, rồi bấm **Nhận dạng lại**. Lưu bản nháp trước khi chạy. Ứng dụng nhận dạng lại từ video gốc, không tự dịch. Nếu chọn cả hai, xem và chọn bản cần dùng. Sau khi hoàn tất, nội dung, mốc thời gian và bản dịch hiện tại được thay bằng bản nhận dạng mới; chọn dịch hoặc dán SRT rồi lưu. MP4 cũ không còn khả dụng, cần xuất lại. Nếu nhận dạng lỗi hoặc đang chọn nguồn, có thể hủy để giữ bản cũ.
 
-Trước khi dịch, chọn **Cách dịch** ở trang tải lên (hoặc ở bước chọn nguồn khi lấy cả lời thoại và chữ trên video):
+Trong trang duyệt, bật **Thêm phụ đề**, phát video hoặc bấm vào một dòng phụ đề để xem bản dịch tiếng Việt ngay tại đoạn đó. Kéo thanh **Vị trí phụ đề** bên dưới video để chỉnh vị trí; giá trị càng lớn thì chữ càng lên cao. Bấm **Lưu** để giữ vị trí theo từng video, hoặc **Xuất & tải MP4** để tự lưu và xuất MP4. Nếu MP4 đã xuất trước đó, hãy xuất lại để áp dụng vị trí mới. File SRT không lưu vị trí hiển thị.
+
+Chọn **Cách dịch** ngay cạnh nút **Dịch tất cả** trong trình chỉnh sửa:
 
 - **Dịch riêng từng câu** (mặc định): TranslateGemma nhận kèm 3 câu gốc ngay trước cùng bản dịch của chúng, nhưng chỉ dịch câu hiện tại. Câu chỉ có 1–2 chữ Hán (ví dụ 哎, 得) dịch riêng; nếu model chép lại câu trước hoặc trả nhiều dòng, ứng dụng dịch lại câu đó không kèm ngữ cảnh.
 - **Dịch chung cả đoạn**: gửi các câu kèm thời gian theo khối 40 câu (video ngắn thường chỉ một lần gọi) để model dịch theo toàn bộ hội thoại, cách xưng hô và thuật ngữ thống nhất hơn. Khối sau nhận kèm 5 câu đã dịch ngay trước. Câu nào model bỏ sót, còn chữ Hán hoặc khối nào lỗi thì được dịch riêng lại. Các dòng OCR trùng vẫn được gộp trước khi gửi; model chỉ dịch, không tự gộp hay đổi thời gian.
 
 Từ địa phương hoặc tiếng lóng (ví dụ 粉 = bún) nên thêm vào bảng thuật ngữ để dịch đúng và nhất quán. Dấu ngoặc kép model tự thêm (khi câu gốc không có) được bỏ đi.
 
+### Bộ từ địa phương cho phụ đề đã dịch
+
+Vào **Cài đặt → Bộ từ địa phương** để tạo, sửa hoặc xóa các bộ từ. Ba bộ **Tiếng Huế**, **Miền Nam** và **Miền Bắc** được tạo sẵn một lần khi cập nhật cơ sở dữ liệu; có thể sửa các quy tắc cho phù hợp. Mỗi quy tắc là một từ hoặc cụm từ gốc và từ thay thế; nhập nhiều dòng riêng nếu nhiều từ cùng đổi thành một từ.
+
+Sau khi dịch xong, mở video, chọn bộ ở **Ngôn ngữ địa phương** và bấm **Áp dụng bộ từ**. Các từ khớp nguyên vẹn, không phân biệt hoa thường; cụm dài được ưu tiên và kết quả không bị thay tiếp trong cùng lần áp dụng. Kiểm tra ngữ cảnh rồi bấm **Lưu** (hoặc xuất video để tự lưu). Việc chuyển đổi sửa bản dịch hiện tại, gồm cả các dòng bị loại; SRT, MP4 và lồng tiếng sau đó dùng bản đã sửa. MP4 đã xuất cần tạo lại. Các bộ từ là gợi ý thay thế chữ, không tự hiểu ngữ cảnh hay tự áp dụng cho dòng dịch lại.
+
 Nếu một dòng còn chữ Hán hoặc bản dịch chưa ổn, bấm **Dịch lại** cạnh dòng đó. Ứng dụng dùng câu gốc, bảng thuật ngữ hiện tại và các dòng ngay trước, chỉ cập nhật ô tiếng Việt của dòng được chọn. Kiểm tra rồi bấm **Lưu**; các nút xuất video cũng tự lưu. TranslateGemma tự thử lại với yêu cầu không giữ chữ Hán nếu lần dịch đầu còn sót; nếu vẫn chưa dịch được, ứng dụng đánh dấu dòng để bạn sửa.
 
 ## Lồng tiếng Việt và chọn giọng
 
-Sau khi dịch, chọn **Giọng lồng tiếng** trong trang duyệt (có giọng nam/nữ miền Bắc, Trung và Nam), rồi bấm **Tạo MP4 lồng tiếng**. Ứng dụng tự lưu các câu đã sửa trước khi xuất. Lựa chọn giọng được nhớ theo video khi gửi yêu cầu lồng tiếng; để đổi giọng, chọn giọng khác và xuất lại.
+Chọn **Phụ đề**, **Lồng tiếng** và **Logo** độc lập bên cạnh nút **Xuất & tải MP4**. Ban đầu cả ba được bật nếu có nội dung logo. Bấm **Xuất & tải MP4** để tự lưu bản nháp và ghép các mục đã chọn vào một tệp. Giữ trang mở để tự tải khi hoàn tất. Bấm liên kết **Tải MP4** màu xanh bên dưới để tải lại mà không tạo giọng lần nữa. Biểu tượng đồng hồ cạnh tiêu đề mở **Chi tiết và lịch sử**, nơi có liên kết tới bản có và không có lồng tiếng gần nhất nếu còn.
 
-Để dùng nhiều giọng, trong **Nhân vật và giọng nói** bấm **Thêm nhân vật**, đặt tên và chọn giọng. Chọn nhân vật trong từng dòng hoặc đánh dấu nhiều dòng rồi dùng **Gán nhân vật**. Các dòng chưa gán dùng **Giọng lồng tiếng** mặc định. Xóa nhân vật sẽ đưa các dòng của nhân vật đó về giọng mặc định. Nhân vật và lựa chọn được lưu theo video khi bấm **Lưu** hoặc xuất; thay đổi giọng cần tạo lại MP4 lồng tiếng. Có thể phân vai thủ công hoặc dùng gợi ý tự động bên dưới.
-
-### Gợi ý người nói tự động
-
-Tính năng tùy chọn này dùng [pyannote Community-1](https://huggingface.co/pyannote/speaker-diarization-community-1) trên CPU, độc lập với Whisper và VieNeu. Lần đầu cần mạng, tài khoản Hugging Face và chấp nhận điều kiện tại trang model bằng chính tài khoản đó. Tạo [token có quyền đọc model gated](https://huggingface.co/settings/tokens), rồi đăng nhập tại thư mục gốc dự án (cần `uv`/`uvx`).
-
-Trên macOS/Linux:
-
-```sh
-HF_HOME="$PWD/backend/data/models/pyannote" uvx --from huggingface-hub hf auth login
-```
-
-Trên Windows PowerShell:
-
-```powershell
-$env:HF_HOME = Join-Path (Get-Location) "backend\data\models\pyannote"
-uvx --from huggingface-hub hf auth login
-Remove-Item Env:HF_HOME
-```
-
-Nhập token trong lời nhắc riêng của công cụ, không gửi token trong chat. Token được lưu cục bộ trong thư mục trên (đã được Git bỏ qua); bảo vệ thư mục này và không chia sẻ nó. Thay vì đăng nhập, có thể đặt `HF_TOKEN` trong `backend/.env` hoặc trong môi trường chạy ứng dụng. Biến môi trường được ưu tiên hơn `.env`, và `HF_TOKEN` được ưu tiên hơn token đã đăng nhập: nếu token cũ sai, hãy sửa hoặc xóa nó. Không đưa token vào mã nguồn hay chia sẻ tệp cấu hình. Khởi động lại ứng dụng sau khi thay đổi cấu hình. Model được lưu ở `backend/data/models/pyannote`, còn môi trường Python 3.12 và thư viện do `uv` quản lý; lần đầu tải có thể mất thời gian và dung lượng. Sau khi đã tải đủ, có thể chạy offline khi môi trường và model còn trong cache.
-
-Trong trình chỉnh sửa bấm **Tự nhận diện người nói** và giữ trang mở. Quá trình xử lý âm thanh tại máy, không gửi video hoặc âm thanh lên dịch vụ; telemetry của pyannote và Hugging Face được tắt. Ứng dụng ghép các đoạn nói với thời gian phụ đề và cho xem các nhóm trước khi bấm **Áp dụng gợi ý**. Có thể gán nhóm vào nhân vật sẵn có hoặc tạo nhân vật mới, sau đó sửa từng dòng và bấm **Lưu**. Dòng đã phân vai hoặc bị loại không bị ghi đè; dòng thiếu âm thanh, nói chồng hoặc khớp không rõ được để lại chọn thủ công. Giọng mới chỉ được chọn theo thứ tự, không phải dự đoán giới tính. OCR không có lời thoại tương ứng, nhạc lớn hoặc tiếng nói ngắn có thể khiến kết quả kém chính xác. Chỉ chạy một tác vụ model tại một thời điểm; phân tích có thể mất nhiều phút và tiếp tục ở máy chủ nếu đóng trang.
-
-- **Chèn phụ đề**: tạo MP4 có phụ đề và giữ âm thanh gốc.
-- **Tạo MP4 lồng tiếng**: tạo MP4 riêng, không chèn thêm phụ đề. Chữ đã có sẵn trong hình không bị xóa. Chọn **Âm thanh nền**:
+- Muốn nghe trước khi tải, bật **Lồng tiếng**, chọn giọng và bấm **Tạo lồng tiếng**. Ứng dụng lưu bản nháp và tạo MP4 theo các mục đã chọn nhưng không tự tải. VieNeu Cloud tính phí các câu chưa có trong bộ nhớ đệm. Khi hoàn tất, bấm **Nghe thử**. Nếu giữ nguyên nội dung và tùy chọn trên trang, **Xuất & tải MP4** sẽ tải ngay bản vừa tạo. Khi đổi lớp xuất, ứng dụng ghép lại video và dùng lại các câu đã tạo với cùng giọng.
+- Bỏ chọn **Lồng tiếng** để giữ âm thanh gốc, không tạo giọng. Bỏ chọn **Phụ đề** để không chèn chữ dịch và không che chữ gốc.
+- Khi bật **Thêm lồng tiếng**, chọn **Giọng lồng tiếng** và **Âm thanh nền**:
   - **Tách nhạc nền, bỏ giọng gốc** (mặc định): Demucs (htdemucs, giấy phép MIT) tách nhạc nền và tiếng động khỏi giọng nói ngay tại máy, rồi đặt giọng Việt lên. Mỗi video chỉ tách một lần (lưu `background.wav`); trên M1, video 2 phút mất khoảng 1 phút. Lần đầu cần mạng để cài môi trường `uv` riêng và tải model (~81 MB vào `backend/data/models/demucs`). Nhạc có lời hát cũng bị bỏ phần hát. Nếu tách lỗi, ứng dụng tự dùng cách bên dưới và ghi chú trong khung lồng tiếng.
   - **Giữ âm thanh gốc, giảm khi có lời**: không cần model; giọng gốc vẫn nghe lẫn bên dưới.
   - **Tắt âm thanh gốc**: chỉ còn giọng Việt.
 
   **Âm lượng nền khi có lời** (mặc định 25%) áp dụng cho hai cách đầu; âm nền giảm/tăng mượt trong 0,15 giây quanh mỗi câu và trở lại 100% khi không có lời.
 
-VieNeu-TTS v3 Turbo chạy tại máy bằng ONNX trên CPU. `./start.sh --models` cài `uv` nếu thiếu; nếu chạy thủ công, cài `uv` và bảo đảm có trong `PATH`. Lần lồng tiếng đầu cần mạng để cài môi trường Python 3.12 riêng và tải model vào `backend/data/models/vieneu`; không tải nội dung video hoặc lời dịch lên dịch vụ TTS. Câu đọc bắt đầu tại mốc phụ đề ở tốc độ tự nhiên. Câu dài hơn khoảng trống tới câu sau không bị cắt hay báo lỗi mà được **nói đè** (hai giọng cộng vào nhau). Sau khi xuất, bảng phụ đề báo những dòng bị đè (giọng đọc bao lâu, khung bao lâu). Mỗi dòng có ô **Tốc độ đọc** (1–3x) và nút **Tăng tốc vừa khung** điền sẵn tốc độ cần thiết. Khi câu, tốc độ, giọng hoặc âm thanh nền khác với bản lồng tiếng gần nhất (kể cả khi MP4 lồng tiếng đã bị xóa vì sửa), khung lồng tiếng hiện **Bản lồng tiếng chưa cập nhật** cùng nút **Áp dụng lồng tiếng** để lưu và lồng lại. Nút **Chèn phụ đề** chỉ tạo MP4 phụ đề với âm thanh gốc. Sau khi có bản lồng tiếng, bấm **Nghe bản lồng tiếng** dưới video để nghe thử ngay trong trang. Giọng đã tạo được lưu trong `dub_cache` của video theo giọng và câu, nên chỉ đổi tốc độ thì xuất lại không chạy TTS lần nữa; sửa câu hoặc đổi giọng thì chỉ tạo giọng cho câu đó.
+VieNeu-TTS v3 Turbo chạy tại máy bằng ONNX trên CPU. `./start.sh --models` cài `uv` nếu thiếu; nếu chạy thủ công, cài `uv` và bảo đảm có trong `PATH`. Lần lồng tiếng đầu cần mạng để cài môi trường Python 3.12 riêng và tải model vào `backend/data/models/vieneu`; không tải nội dung video hoặc lời dịch lên dịch vụ TTS. Câu đọc bắt đầu tại mốc phụ đề ở tốc độ tự nhiên. Câu dài hơn khoảng trống tới câu sau không bị cắt hay báo lỗi mà được **nói đè** (hai giọng cộng vào nhau). Sau khi xuất, bảng phụ đề báo những dòng bị đè (giọng đọc bao lâu, khung bao lâu). Mỗi dòng có ô **Tốc độ đọc** (1–3x) và nút **Tăng tốc vừa khung** điền sẵn tốc độ cần thiết. Khi thấy **Bản lồng tiếng chưa cập nhật**, bật **Thêm lồng tiếng** rồi bấm **Xuất & tải MP4**. Sau khi có bản lồng tiếng, bấm **Nghe bản lồng tiếng** dưới video để nghe thử ngay trong trang. Giọng đã tạo được lưu trong `dub_cache` của video theo giọng và câu, nên chỉ đổi tốc độ thì xuất lại không chạy TTS lần nữa; sửa câu hoặc đổi giọng thì chỉ tạo giọng cho câu đó.
 
 Nếu cột **Tiếng Việt** còn chữ Hán, ứng dụng báo số dòng trước khi chạy model. Sửa các dòng đó rồi xuất lại; có thể để trống nếu không cần đọc. Dòng chỉ có dấu câu hoặc biểu tượng (ví dụ `…` hoặc `🎵`) không tạo lời đọc.
 
 ## So sánh lời thoại với chữ trên video (macOS và Windows)
 
-Khởi động ứng dụng theo hướng dẫn cho hệ điều hành ở trên. Khi tải video mới, chọn **Nghe lời thoại**, **Chỉ đọc chữ phụ đề trên video**, hoặc **Lấy cả lời thoại và chữ trên video**. Chế độ lấy cả hai dừng để bạn xem hai bản tiếng Trung và chọn bản cần dịch.
+Khi tải video mới, chọn **Nhận dạng lời thoại (ASR)**, **Đọc chữ phụ đề trên video (OCR)** hoặc **Lấy cả hai để so sánh và chọn nguồn**. Nếu lấy cả hai, chọn bản tiếng Trung rồi bấm **Dùng bản đã chọn** để mở bảng phụ đề mà chưa dịch.
 
 Trên macOS, OCR dùng Apple Vision qua Swift (cần Xcode Command Line Tools, cài bằng `xcode-select --install` nếu thiếu). Trên Windows, cài [Tesseract OCR](https://github.com/UB-Mannheim/tesseract/wiki) và chọn dữ liệu tiếng Trung giản thể (`chi_sim`) và/hoặc phồn thể (`chi_tra`) trong bộ cài. Nếu đã cài thiếu, có thể tải [chi_sim.traineddata](https://github.com/tesseract-ocr/tessdata_fast/raw/main/chi_sim.traineddata) và [chi_tra.traineddata](https://github.com/tesseract-ocr/tessdata_fast/raw/main/chi_tra.traineddata) vào thư mục `tessdata` của Tesseract, thường là `C:\Program Files\Tesseract-OCR\tessdata`. Kiểm tra bằng PowerShell:
 

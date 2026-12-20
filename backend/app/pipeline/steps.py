@@ -2,6 +2,7 @@
 import json
 import logging
 import os
+import re
 from collections.abc import Callable
 from dataclasses import asdict
 from pathlib import Path
@@ -12,11 +13,19 @@ from . import audio, ocr, render, subtitle
 from .asr.base import ASRBackend
 from .segment import normalize
 from .translate.base import Translator, context_for
-from .types import DEFAULT_SUBTITLE_BOTTOM_PCT, Segment
+from .types import DEFAULT_SUBTITLE_BOTTOM_PCT, DEFAULT_WATERMARK, Segment
 
 log = logging.getLogger(__name__)
 Progress = Callable[[int], None]
 JOINT_CHUNK = 40
+
+
+def recognition_dir(job_dir: Path, generation: str | None) -> Path:
+    if generation is None:
+        return job_dir
+    if not re.fullmatch(r"[0-9a-f]{32}", generation):
+        raise ValueError("Mã nhận dạng không hợp lệ")
+    return job_dir / "recognition" / generation
 
 
 def find_input(job_dir: Path) -> Path:
@@ -87,7 +96,16 @@ def do_translate(
         prev = {s.idx: s.vi for s in load_segments(path)}
         for s in segs:
             s.vi = prev.get(s.idx, "")
-    translate_all = getattr(translator, "translate_all", None) if joint else None
+    translate_segments(segs, translator, glossary, joint=joint, path=path, on_progress=on_progress)
+    write_json(path, [s.to_dict() for s in segs])
+    return segs
+
+
+def translate_joint_chunks(
+    segs: list[Segment], translator: Translator, glossary: dict[str, str], *,
+    path: Path | None = None, on_progress: Progress | None = None,
+) -> bool:
+    translate_all = getattr(translator, "translate_all", None)
     if translate_all:
         for start in range(0, len(segs), JOINT_CHUNK):
             chunk = segs[start:start + JOINT_CHUNK]
@@ -101,34 +119,54 @@ def do_translate(
                 log.warning("Joint translation failed (%s); translating lines one by one.", e.message)
                 results = []
             for s, vi in zip(chunk, results):
-                s.vi = s.vi or vi
-            write_json(path, [x.to_dict() for x in segs])
+                s.vi = s.vi or vi.strip()
+            if path is not None:
+                write_json(path, [x.to_dict() for x in segs])
             if on_progress:
                 on_progress(round(min(start + JOINT_CHUNK, len(segs)) / len(segs) * 90))
+    return bool(translate_all)
+
+
+def translate_segments(
+    segs: list[Segment], translator: Translator, glossary: dict[str, str], *, joint: bool,
+    path: Path | None = None, on_progress: Progress | None = None,
+) -> None:
+    used_joint = joint and translate_joint_chunks(segs, translator, glossary, path=path, on_progress=on_progress)
     for n, s in enumerate(segs, 1):
         if not s.vi:
             s.vi = translator.translate(s.zh, glossary, context_for(segs, n - 1))
-            write_json(path, [x.to_dict() for x in segs])
+            if path is not None:
+                write_json(path, [x.to_dict() for x in segs])
         if on_progress:
-            on_progress(90 + round(n / len(segs) * 10) if translate_all else round(n / len(segs) * 100))
-    write_json(path, [s.to_dict() for s in segs])
-    return segs
+            on_progress(90 + round(n / len(segs) * 10) if used_joint else round(n / len(segs) * 100))
+
+
+def video_overlay(job_dir: Path, segs: list[Segment], options: dict, settings: Settings,
+                  info: dict) -> tuple[str, dict | None]:
+    layers = options.get("render_layers", {})
+    captions = layers.get("subtitles", options.get("render_mode") != "dub")
+    watermark = options.get("watermark", DEFAULT_WATERMARK) if layers.get("logo", True) else ""
+    if not captions and not watermark:
+        return "", None
+    use_tracking = captions and uses_subtitle_tracking(options)
+    tracked = load_subtitle_tracking(recognition_dir(job_dir, options.get("recognition_generation"))) if use_tracking else None
+    ass = subtitle.to_ass(
+        segs if captions else [], info["width"], info["height"], settings.font_name,
+        int(options.get("font_size", 20)), settings.max_line_chars,
+        subtitle_bottom_pct=options.get("subtitle_bottom_pct", DEFAULT_SUBTITLE_BOTTOM_PCT),
+        tracked=tracked,
+    ) + subtitle.watermark_event(watermark, info)
+    return ass, options.get("mask") if captions and not use_tracking else None
 
 
 def do_render(
-    job_dir: Path, segs: list[Segment], options: dict, settings: Settings, on_progress: Progress | None = None
+    job_dir: Path, segs: list[Segment], options: dict, settings: Settings, on_progress: Progress | None = None,
+    *, fast: bool = True,
 ) -> Path:
     src = find_input(job_dir)
     info = audio.probe(src)
     write_json(job_dir / "segments.json", [s.to_dict() for s in segs])
     (job_dir / "vi.srt").write_text(subtitle.to_srt(segs, settings.max_line_chars), encoding="utf-8")
-    use_tracking = uses_subtitle_tracking(options)
-    tracked = load_subtitle_tracking(job_dir) if use_tracking else None
-    (job_dir / "vi.ass").write_text(
-        subtitle.to_ass(segs, info["width"], info["height"], settings.font_name,
-                        int(options.get("font_size", 20)), settings.max_line_chars,
-                        subtitle_bottom_pct=options.get("subtitle_bottom_pct", DEFAULT_SUBTITLE_BOTTOM_PCT),
-                        tracked=tracked),
-        encoding="utf-8",
-    )
-    return render.render(job_dir, src.name, info["duration_ms"], None if use_tracking else options.get("mask"), on_progress)
+    ass, mask = video_overlay(job_dir, segs, options, settings, info)
+    (job_dir / "vi.ass").write_text(ass, encoding="utf-8")
+    return render.render(job_dir, src.name, info["duration_ms"], mask, on_progress, fast=fast)

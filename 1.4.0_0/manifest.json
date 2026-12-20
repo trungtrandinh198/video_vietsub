@@ -1,0 +1,26 @@
+{
+   "action": {
+      "default_icon": {
+         "128": "icons/icon128.png",
+         "16": "icons/icon16.png",
+         "32": "icons/icon32.png",
+         "48": "icons/icon48.png"
+      },
+      "default_popup": "popup.html",
+      "default_title": "Scraper & Download All Video Douyin in Profile"
+   },
+   "description": "Scraper & Download All Video Douyin in Profile",
+   "host_permissions": [ "https://www.douyin.com/*" ],
+   "icons": {
+      "128": "icons/icon128.png",
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png"
+   },
+   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAnomYuiP19R1oehYuCgaMZMg3GDEibEF6MIMcpD0ijOP0x0BQgoAWgrQQtSLvQRM1WdbV50XTylV+p86gAT6D1c0uI7LedVmlMAbbbeQJAOAN2qMpgRdm8ZhwoGSIF8+HxBcZP28TVxlXL1swRkIs9K7fJCEp6MZUoMUoUX70zkRS//YNSUkc2QV7qQjbdTtlj560NidYiZJg6D2F668oyWzmzXRaYGTQdl4VNHBDDYb9Jp6ytBXPGS0JxI+6rRd0FmNlHyWzpVlr12TUGnM7fQAdr8zrHMAblTD887NlXxI1WgKCLfMBEEvnB54DciZzidZWavN9vRU/pB0v/K19VQIDAQAB",
+   "manifest_version": 3,
+   "name": "Scraper & Download All Video Douyin in Profile",
+   "permissions": [ "scripting", "activeTab", "downloads", "storage" ],
+   "update_url": "https://clients2.google.com/service/update2/crx",
+   "version": "1.4.0"
+}

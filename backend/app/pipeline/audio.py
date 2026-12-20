@@ -28,6 +28,7 @@ def probe(path: Path) -> dict:
         "duration_ms": round(duration * 1000),
         "width": int(video["width"]),
         "height": int(video["height"]),
+        "copy_h264": video.get("codec_name") == "h264" and video.get("pix_fmt") == "yuv420p",
         "has_audio": any(s.get("codec_type") == "audio" for s in streams),
     }
 

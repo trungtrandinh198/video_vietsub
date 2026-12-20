@@ -8,14 +8,17 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..errors import AppError
-from ..model_manager import CATALOG, ModelManager, snapshot
+from ..model_manager import CATALOG, CLOUD_TRANSLATORS, ModelManager, fast_export, snapshot
 from ..models import Job, ModelDefault, ModelVerification
+from ..pipeline import gemini_quota, vieneu_cloud
+from ..pipeline.translate.deepl import DeepLTranslator, DeepLUsage
 from ..worker import RUNNING
 from .deps import get_db
 
 router = APIRouter(prefix="/model-settings")
 log = logging.getLogger(__name__)
-PROTECTED = {"whisper-small", "gemma-4b", "vieneu-turbo"}
+CLOUD_MODELS = {*CLOUD_TRANSLATORS, vieneu_cloud.MODEL_ID}
+PROTECTED = {"whisper-small", "gemma-4b", "vieneu-turbo", *CLOUD_MODELS}
 
 
 class ModelInput(BaseModel):
@@ -24,6 +27,35 @@ class ModelInput(BaseModel):
 
 class DefaultsInput(BaseModel):
     models: list[str] = Field(min_length=1, max_length=3)
+
+
+class ExportInput(BaseModel):
+    fast: bool = Field(strict=True)
+
+
+@router.get("/usage/deepl")
+def deepl_usage(request: Request) -> DeepLUsage:
+    manager: ModelManager = request.app.state.model_manager
+    return DeepLTranslator.usage(manager.settings.deepl_api_key)
+
+
+@router.get("/usage/vieneu")
+def vieneu_usage(request: Request) -> vieneu_cloud.VieNeuBalance:
+    manager: ModelManager = request.app.state.model_manager
+    return manager.cloud.balance()
+
+
+@router.get("/usage/gemini")
+def gemini_usage(request: Request) -> dict:
+    manager: ModelManager = request.app.state.model_manager
+    return gemini_quota.gemini_quota(manager.settings.gemini_quota_project_id)
+
+
+@router.put("/export")
+def set_export(body: ExportInput, db: Session = Depends(get_db)):
+    db.merge(ModelDefault(stage="encoder", model_id="fast" if body.fast else "cpu"))
+    db.commit()
+    return {"message": "Đã lưu chế độ xuất cho lượt tiếp theo."}
 
 
 @router.get("")
@@ -46,6 +78,7 @@ def model_settings(request: Request, db: Session = Depends(get_db)):
         })
     return {
         "entries": entries, "progress": manager.progress, "platform": platform.system(),
+        "fast_export": fast_export(db),
         "architecture": platform.machine(), "ocr_available": platform.system() == "Darwin",
     }
 
@@ -59,10 +92,12 @@ def _operation(request: Request, value: str, db: Session, *, install: bool) -> d
     manager: ModelManager = request.app.state.model_manager
     worker = request.app.state.worker
     model = manager.get(value)
+    if install and model.id in CLOUD_MODELS:
+        raise AppError("MODEL_NOT_INSTALLABLE", "Dịch vụ API không cần cài model.", 422)
     _lock(manager.operations, "Đang thực hiện thao tác model khác.")
     execution_locked = False
     try:
-        tags, error = manager.tags() if model.stage == "translate" else ({}, None)
+        tags, error = manager.tags() if model.tag else ({}, None)
         if problem := manager.runtime_error(model, error):
             raise AppError("MODEL_RUNTIME_MISSING", problem, 422)
         before = manager.fingerprint(model, tags)
@@ -78,7 +113,7 @@ def _operation(request: Request, value: str, db: Session, *, install: bool) -> d
             manager.install(model)
             return {"message": "Đã cài đặt. Bấm Chạy thử trước khi đặt mặc định."}
         result = manager.test(model)
-        tags = manager.tags()[0] if model.stage == "translate" else {}
+        tags = manager.tags()[0] if model.tag else {}
         fingerprint = manager.fingerprint(model, tags)
         if not fingerprint:
             raise AppError("MODEL_TEST_FAILED", "Không xác nhận được phiên bản model vừa chạy thử.", 502)
@@ -115,7 +150,7 @@ def set_defaults(body: DefaultsInput, request: Request, db: Session = Depends(ge
         raise AppError("MODEL_DEFAULTS_INVALID", "Chỉ chọn một model mặc định cho mỗi công đoạn.", 422)
     _lock(manager.operations, "Đợi thao tác model hiện tại hoàn tất.")
     try:
-        tags, error = manager.tags() if any(model.stage == "translate" for model in models) else ({}, None)
+        tags, error = manager.tags() if any(model.tag for model in models) else ({}, None)
         for model in models:
             fingerprint = manager.fingerprint(model, tags)
             test = db.get(ModelVerification, model.id)
@@ -126,6 +161,11 @@ def set_defaults(body: DefaultsInput, request: Request, db: Session = Depends(ge
             for model in models:
                 db.merge(ModelDefault(stage=model.stage, model_id=model.id))
             db.commit()
+        for model in models:
+            if model.id in CLOUD_TRANSLATORS:
+                return {"message": f"Đã chọn {model.label} cho lượt dịch tiếp theo, kể cả video cũ. Lượt đang chạy không đổi."}
+        if any(model.stage == "tts" for model in models):
+            return {"message": "Đã lưu nguồn giọng cho lần lồng tiếng tiếp theo, kể cả video cũ."}
         return {"message": "Đã lưu mặc định cho các video tải lên sau."}
     finally:
         manager.operations.release()

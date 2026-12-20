@@ -4,7 +4,8 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { api, DEFAULT_OPTIONS, type Job, type Segment } from "../api/client";
 import { Editor } from "./Editor";
 
-afterEach(() => { vi.restoreAllMocks(); });
+afterEach(() => { vi.restoreAllMocks(); localStorage.clear(); });
+beforeEach(() => { vi.spyOn(api, "listDialectPacks").mockResolvedValue([]); });
 
 const job: Job = {
   id: "clip", filename: "clip.mp4", status: "review", progress: 100, failed_step: null, error: null,
@@ -18,6 +19,136 @@ function openEditor() {
     </MemoryRouter>,
   );
 }
+
+function mockTranslationDialog() {
+  const dialog = screen.getByTestId("translation-dialog") as HTMLDialogElement;
+  dialog.showModal = () => { dialog.open = true; };
+  dialog.close = () => { dialog.open = false; };
+}
+
+test("nhận dạng lại cần xác nhận, không cho chạy khi có bản nháp chưa lưu", async () => {
+  const rows = [{ idx: 0, start_ms: 0, end_ms: 1000, zh: "你好", vi: "Chào", edited: false }];
+  vi.spyOn(api, "getJob").mockResolvedValue(job);
+  vi.spyOn(api, "listGlossary").mockResolvedValue([]);
+  vi.spyOn(api, "getSegments").mockResolvedValue(rows);
+  const recognize = vi.spyOn(api, "recognizeAgain").mockResolvedValue({ ...job, status: "queued" });
+  vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValue(true);
+  openEditor();
+  await screen.findByTestId("segment-row");
+  await userEvent.click(screen.getByText("Nhận dạng lại nội dung / tạo lại SRT"));
+  await userEvent.selectOptions(screen.getByLabelText("Nguồn nhận dạng"), "compare");
+  await userEvent.click(screen.getByRole("button", { name: "Nhận dạng lại" }));
+  expect(recognize).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByTestId("vi-input"), { target: { value: "Bản nháp" } });
+  expect(screen.getByRole("button", { name: "Nhận dạng lại" })).toBeDisabled();
+  fireEvent.change(screen.getByTestId("vi-input"), { target: { value: "Chào" } });
+  const save = vi.spyOn(api, "putSegments").mockImplementation(async (_, segments) => segments);
+  await userEvent.click(screen.getByTestId("save-button"));
+  expect(save).toHaveBeenCalledOnce();
+  await userEvent.click(screen.getByRole("button", { name: "Nhận dạng lại" }));
+  expect(recognize).toHaveBeenCalledWith("clip", "compare");
+  expect(screen.queryByTestId("segment-row")).not.toBeInTheDocument();
+});
+
+test("sau khi nhận dạng lại xong tải nội dung mới thay cho bản dịch cũ", async () => {
+  const old = [{ idx: 0, start_ms: 0, end_ms: 1000, zh: "旧", vi: "Bản cũ", edited: false }];
+  const updated = [{ idx: 0, start_ms: 0, end_ms: 1200, zh: "新", vi: "", edited: false }];
+  const getJob = vi.spyOn(api, "getJob").mockResolvedValue(job);
+  const getSegments = vi.spyOn(api, "getSegments").mockResolvedValue(old);
+  vi.spyOn(api, "listGlossary").mockResolvedValue([]);
+  vi.spyOn(api, "recognizeAgain").mockResolvedValue({ ...job, status: "queued" });
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  openEditor();
+  expect(await screen.findByTestId("vi-input")).toHaveValue("Bản cũ");
+  await userEvent.click(screen.getByText("Nhận dạng lại nội dung / tạo lại SRT"));
+  getJob.mockResolvedValue(job);
+  getSegments.mockResolvedValue(updated);
+  await userEvent.click(screen.getByRole("button", { name: "Nhận dạng lại" }));
+  expect(await screen.findByText("新", {}, { timeout: 3500 })).toBeVisible();
+  expect(screen.getByTestId("vi-input")).toHaveValue("");
+  expect(screen.getByRole("button", { name: "Dịch tất cả" })).toBeVisible();
+});
+
+test("sao chép SRT Trung và chỉ thay bản nháp Việt khi khớp toàn bộ số thứ tự, thời gian", async () => {
+  const user = userEvent.setup();
+  const rows = [
+    { idx: 0, start_ms: 0, end_ms: 1250, zh: "你好", vi: "Chào", edited: false, dub_speed: 1.1 },
+    { idx: 1, start_ms: 1500, end_ms: 2000, zh: "跳过", vi: "Bỏ qua", edited: false, excluded: true },
+    { idx: 2, start_ms: 3600001, end_ms: 3602300, zh: "再见", vi: "Tạm biệt", edited: false },
+  ];
+  vi.spyOn(api, "getJob").mockResolvedValue(job);
+  vi.spyOn(api, "listGlossary").mockResolvedValue([]);
+  vi.spyOn(api, "getSegments").mockResolvedValue(rows);
+  const save = vi.spyOn(api, "putSegments").mockImplementation(async (_, segments) => segments);
+  const { container } = openEditor();
+  const open = await screen.findByRole("button", { name: "Sao chép / Dán SRT" });
+  await waitFor(() => expect(open).toBeEnabled());
+  const dialog = container.querySelector("dialog")!;
+  dialog.showModal = () => { dialog.open = true; };
+  dialog.close = () => { dialog.open = false; };
+  await user.click(open);
+  await user.click(screen.getByRole("button", { name: "Sao chép bản Trung" }));
+  const original = "1\n00:00:00,000 --> 00:00:01,250\n你好\n\n2\n01:00:00,001 --> 01:00:02,300\n再见";
+  expect(await navigator.clipboard.readText()).toBe(original);
+  const target = screen.getByLabelText("SRT tiếng Việt");
+  const apply = screen.getByRole("button", { name: "Áp dụng vào bản nháp" });
+  const translated = original.replace("你好", "Xin chào\ncác bạn").replace("再见", "Hẹn gặp lại");
+  for (const bad of [translated.replace(",001", ",002"), translated.replace("\n2\n", "\n3\n"), "1\n00:00:00,000"]) {
+    fireEvent.change(target, { target: { value: bad } });
+    await user.click(apply);
+    expect(screen.getByRole("alert")).toBeVisible();
+    expect(screen.getByTestId("save-button")).toBeDisabled();
+  }
+  await user.click(screen.getByRole("button", { name: "Chọn hết để dán" }));
+  await user.paste(translated.replaceAll("\n", "\r\n"));
+  await user.click(apply);
+  expect(save).not.toHaveBeenCalled();
+  await user.click(screen.getByTestId("save-button"));
+  expect(save).toHaveBeenCalledWith("clip", [
+    { ...rows[0], vi: "Xin chào\ncác bạn" }, rows[1], { ...rows[2], vi: "Hẹn gặp lại" },
+  ]);
+});
+
+test("đổi tên bằng bút và dấu tích không làm mất phụ đề chưa lưu", async () => {
+  vi.spyOn(api, "getJob").mockResolvedValue(job);
+  vi.spyOn(api, "listGlossary").mockResolvedValue([]);
+  vi.spyOn(api, "getSegments").mockResolvedValue([
+    { idx: 0, start_ms: 0, end_ms: 1000, zh: "", vi: "Chào", edited: false },
+  ]);
+  const rename = vi.spyOn(api, "renameJob").mockResolvedValue({ ...job, filename: "Tập 2.mp4" });
+  openEditor();
+  const subtitle = await screen.findByTestId("vi-input");
+  fireEvent.change(subtitle, { target: { value: "Bản nháp" } });
+  await userEvent.click(screen.getByRole("button", { name: "Đổi tên video clip.mp4" }));
+  const input = screen.getByLabelText("Tên video");
+  expect(input).toHaveValue("clip");
+  fireEvent.change(input, { target: { value: "Tập 2" } });
+  await userEvent.click(screen.getByRole("button", { name: "Lưu tên video" }));
+  expect(rename).toHaveBeenCalledWith("clip", "Tập 2");
+  expect(await screen.findByRole("heading", { name: "Tập 2.mp4" })).toBeVisible();
+  expect(screen.getByTestId("vi-input")).toHaveValue("Bản nháp");
+  expect(screen.getByTestId("save-button")).toBeEnabled();
+});
+
+test("áp dụng bộ từ lên bản nháp và lưu qua luồng phụ đề hiện có", async () => {
+  vi.mocked(api.listDialectPacks).mockResolvedValue([
+    { id: 1, name: "Huế", rules: [{ source: "mày", target: "mi" }] },
+  ]);
+  vi.spyOn(api, "getJob").mockResolvedValue(job);
+  vi.spyOn(api, "listGlossary").mockResolvedValue([]);
+  const line = { idx: 0, start_ms: 0, end_ms: 1000, zh: "你", vi: "Mày đâu", edited: false };
+  vi.spyOn(api, "getSegments").mockResolvedValue([line]);
+  const save = vi.spyOn(api, "putSegments").mockImplementation(async (_, segments) => segments);
+  openEditor();
+  await screen.findByRole("option", { name: "Huế" });
+  fireEvent.change(await screen.findByRole("textbox", { name: "Phụ đề tiếng Việt dòng 1" }),
+    { target: { value: "Mày đã sửa" } });
+  await userEvent.click(screen.getByRole("button", { name: "Áp dụng bộ từ" }));
+  expect(screen.getByRole("textbox", { name: "Phụ đề tiếng Việt dòng 1" })).toHaveValue("Mi đã sửa");
+  expect(save).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByTestId("save-button"));
+  expect(save).toHaveBeenCalledWith("clip", [{ ...line, vi: "Mi đã sửa" }]);
+});
 
 test("hiện bản dịch khi tải xong phụ đề tại vị trí video đang dừng", async () => {
   vi.spyOn(api, "getJob").mockResolvedValue(job);
@@ -43,6 +174,27 @@ test("hiện bản dịch khi tải xong phụ đề tại vị trí video đang
   expect(screen.queryByTestId("caption-overlay")).not.toBeInTheDocument();
 });
 
+test("xem trước logo mới và lưu trước khi xuất, ẩn bản lồng tiếng cũ", async () => {
+  const ready: Job = { ...job, outputs: ["dub"], options: { ...job.options, watermark: "Logo cũ" } };
+  vi.spyOn(api, "getJob").mockResolvedValue(ready);
+  vi.spyOn(api, "listGlossary").mockResolvedValue([]);
+  vi.spyOn(api, "getSegments").mockResolvedValue([]);
+  const patch = vi.spyOn(api, "patchOptions").mockImplementation(async (_, options) => ({ ...job, options }));
+  const renderJob = vi.spyOn(api, "renderJob").mockResolvedValue({ ...job, status: "rendering" });
+  openEditor();
+  const input = await screen.findByLabelText("Logo chữ");
+  expect(input).toHaveValue("Logo cũ");
+  fireEvent.change(input, { target: { value: "Logo mới" } });
+  expect(screen.getByText("Logo mới")).toBeVisible();
+  expect(screen.queryByRole("link", { name: "Tải MP4 lồng tiếng" })).not.toBeInTheDocument();
+  await userEvent.click(screen.getByLabelText("Thêm lồng tiếng"));
+  await userEvent.click(screen.getByLabelText("Thêm phụ đề"));
+  await userEvent.click(screen.getByTestId("render-button"));
+  await waitFor(() => expect(renderJob).toHaveBeenCalledWith("clip", { subtitles: false, logo: true }));
+  expect(patch).toHaveBeenCalledWith("clip", expect.objectContaining({ watermark: "Logo mới" }));
+  expect(patch.mock.invocationCallOrder[0]).toBeLessThan(renderJob.mock.invocationCallOrder[0]);
+});
+
 test("xem trước vị trí phụ đề và tự lưu trước khi chèn", async () => {
   vi.spyOn(api, "getJob").mockResolvedValue(job);
   vi.spyOn(api, "listGlossary").mockResolvedValue([]);
@@ -59,8 +211,9 @@ test("xem trước vị trí phụ đề và tự lưu trước khi chèn", asyn
   expect(screen.getByTestId("caption-overlay")).toHaveStyle({ bottom: "35%" });
   expect(patch).not.toHaveBeenCalled();
 
+  await userEvent.click(screen.getByLabelText("Thêm lồng tiếng"));
   await userEvent.click(screen.getByTestId("render-button"));
-  await waitFor(() => expect(renderJob).toHaveBeenCalledWith("clip"));
+  await waitFor(() => expect(renderJob).toHaveBeenCalledWith("clip", { subtitles: true, logo: false }));
   expect(patch).toHaveBeenCalledWith("clip", { ...DEFAULT_OPTIONS, subtitle_bottom_pct: 35 });
   expect(patch.mock.invocationCallOrder[0]).toBeLessThan(renderJob.mock.invocationCallOrder[0]);
 });
@@ -69,12 +222,14 @@ test("sửa thời gian và loại dòng trước khi tự lưu để xuất", a
   vi.spyOn(api, "getJob").mockResolvedValue(job);
   vi.spyOn(api, "listGlossary").mockResolvedValue([]);
   const line = { idx: 0, start_ms: 0, end_ms: 3000, zh: "你好", vi: "Xin chào", edited: false };
-  vi.spyOn(api, "getSegments").mockResolvedValue([line]);
+  const next = { ...line, idx: 1, start_ms: 3000, end_ms: 5000, zh: "再见", vi: "Tạm biệt" };
+  vi.spyOn(api, "getSegments").mockResolvedValue([line, next]);
   const save = vi.spyOn(api, "putSegments").mockImplementation(async (_, segments) => segments);
   const renderJob = vi.spyOn(api, "renderJob").mockResolvedValue({ ...job, status: "done" });
 
   const { container } = openEditor();
   const start = await screen.findByRole("textbox", { name: "Bắt đầu dòng 1" });
+  await userEvent.click(screen.getByLabelText("Thêm lồng tiếng"));
   const end = screen.getByRole("textbox", { name: "Kết thúc dòng 1" });
   fireEvent.change(start, { target: { value: "invalid" } });
   await userEvent.click(screen.getByTestId("render-button"));
@@ -93,7 +248,79 @@ test("sửa thời gian và loại dòng trước khi tự lưu để xuất", a
   expect(screen.queryByTestId("caption-overlay")).not.toBeInTheDocument();
   await userEvent.click(screen.getByTestId("render-button"));
   await waitFor(() => expect(renderJob).toHaveBeenCalled());
-  expect(save).toHaveBeenCalledWith("clip", [{ ...line, start_ms: 1000, end_ms: 2250, excluded: true }]);
+  expect(save).toHaveBeenCalledWith("clip", [{ ...line, start_ms: 1000, end_ms: 2250, excluded: true }, next]);
+});
+
+test("dịch lại tất cả cần xác nhận, giữ nháp khi lỗi và chỉ lưu khi người dùng chọn", async () => {
+  vi.spyOn(api, "getJob").mockResolvedValue({ ...job, options: { ...job.options, translation_mode: "joint" } });
+  vi.spyOn(api, "listGlossary").mockResolvedValue([]);
+  const rows = [
+    { idx: 0, start_ms: 0, end_ms: 900, zh: "你好", vi: "Cũ", edited: true, dub_speed: 1.5 },
+    { idx: 1, start_ms: 900, end_ms: 1800, zh: "", vi: "Thủ công", edited: true },
+    { idx: 2, start_ms: 1800, end_ms: 2500, zh: "谢谢", vi: "Cũ", edited: false, excluded: true },
+  ];
+  vi.spyOn(api, "getSegments").mockResolvedValue(rows);
+  const translate = vi.spyOn(api, "translateAll").mockRejectedValueOnce(new Error("Hết hạn mức"))
+    .mockResolvedValue({ translations: { 2: "Con ếch 433斤" }, errors: { 0: "Không có kết quả dịch." } });
+  const save = vi.spyOn(api, "putSegments").mockImplementation(async (_, segments) => segments);
+  openEditor();
+  const first = await screen.findByLabelText("Phụ đề tiếng Việt dòng 1");
+  mockTranslationDialog();
+  fireEvent.change(first, { target: { value: "Nháp" } });
+  const button = screen.getByRole("button", { name: "Dịch lại tất cả" });
+  const mode = screen.getByLabelText("Cách dịch lại tất cả");
+  expect(mode).toHaveValue("joint");
+  await userEvent.click(button);
+  expect(screen.getByRole("dialog", { name: "Xác nhận dịch phụ đề" })).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Hủy" }));
+  expect(translate).not.toHaveBeenCalled();
+  await userEvent.click(button);
+  await userEvent.click(screen.getByRole("button", { name: "Bắt đầu dịch" }));
+  expect(await screen.findByText("Hết hạn mức")).toBeVisible();
+  expect(translate).toHaveBeenLastCalledWith("clip", expect.any(AbortSignal), "joint", "");
+  expect(first).toHaveValue("Nháp");
+  await userEvent.selectOptions(mode, "separate");
+  await userEvent.click(button);
+  await userEvent.click(screen.getByRole("button", { name: "Bắt đầu dịch" }));
+  expect(translate).toHaveBeenLastCalledWith("clip", expect.any(AbortSignal), "separate", "");
+  expect(await screen.findByText(/Giữ nguyên 1 dòng lỗi: 1/)).toBeVisible();
+  expect(first).toHaveValue("Nháp");
+  const third = screen.getByLabelText("Phụ đề tiếng Việt dòng 3");
+  expect(third).toHaveValue("Con ếch 433斤");
+  expect(screen.getByText("Bản dịch còn chữ Hán.")).toBeVisible();
+  fireEvent.change(third, { target: { value: "Con ếch 216,5 kg" } });
+  expect(screen.queryByText("Bản dịch còn chữ Hán.")).not.toBeInTheDocument();
+  expect(save).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByTestId("save-button"));
+  expect(save).toHaveBeenCalledWith("clip", [{ ...rows[0], vi: "Nháp" }, rows[1], { ...rows[2], vi: "Con ếch 216,5 kg" }]);
+});
+
+test("dịch toàn bộ video chọn Gemini, yêu cầu lưu mốc và giữ nháp khi lỗi", async () => {
+  vi.spyOn(api, "getJob").mockResolvedValue(job);
+  vi.spyOn(api, "listGlossary").mockResolvedValue([]);
+  vi.spyOn(api, "getSegments").mockResolvedValue([
+    { idx: 0, start_ms: 0, end_ms: 1000, zh: "你好", vi: "Bản cũ", edited: false },
+  ]);
+  const translate = vi.spyOn(api, "translateAll").mockRejectedValue(new Error("Gemini trả thiếu dòng."));
+  const save = vi.spyOn(api, "putSegments").mockImplementation(async (_, segments) => segments);
+  openEditor();
+  await screen.findByTestId("segment-row");
+  mockTranslationDialog();
+  await userEvent.selectOptions(screen.getByLabelText("Cách dịch lại tất cả"), "full");
+  expect(screen.getByText(/Gửi toàn bộ nội dung và mốc thời gian/)).toBeVisible();
+  fireEvent.change(screen.getByLabelText("Bắt đầu dòng 1"), { target: { value: "00:00.100" } });
+  await userEvent.click(screen.getByRole("button", { name: "Dịch lại tất cả" }));
+  expect(await screen.findByText(/Hãy lưu các mốc thời gian/)).toBeVisible();
+  expect(translate).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByTestId("save-button"));
+  expect(save).toHaveBeenCalledOnce();
+  await userEvent.click(screen.getByRole("button", { name: "Dịch lại tất cả" }));
+  expect(screen.getByRole("dialog", { name: "Xác nhận dịch phụ đề" })).toHaveTextContent("toàn bộ câu gốc");
+  await userEvent.type(screen.getByLabelText("Hướng dẫn thêm (không bắt buộc)"), "Đây là tiếng Quảng Đông");
+  await userEvent.click(screen.getByRole("button", { name: "Bắt đầu dịch" }));
+  expect(translate).toHaveBeenCalledWith("clip", expect.any(AbortSignal), "full", "Đây là tiếng Quảng Đông");
+  expect(await screen.findByText("Gemini trả thiếu dòng.")).toBeVisible();
+  expect(screen.getByTestId("vi-input")).toHaveValue("Bản cũ");
 });
 
 test("dịch lại đúng dòng có chữ Hán mà không ghi đè các bản nháp khác", async () => {
@@ -124,6 +351,112 @@ test("dịch lại đúng dòng có chữ Hán mà không ghi đè các bản nh
   expect(save).not.toHaveBeenCalled();
 });
 
+test("tìm giọng không dấu và nhớ riêng từng nguồn, ưu tiên giọng video đã lưu", async () => {
+  const ready: Job = { ...job, dub_cloud: true, default_dub_voice: "Thiện Minh",
+    dub_voices: { "Thiện Minh": "Nam miền Bắc", "Thục Đoan": "Nữ miền Nam" } };
+  const load = vi.spyOn(api, "getJob").mockResolvedValue(ready);
+  vi.spyOn(api, "listGlossary").mockResolvedValue([]);
+  vi.spyOn(api, "getSegments").mockResolvedValue([]);
+  const first = openEditor();
+  const input = await screen.findByLabelText("Giọng lồng tiếng");
+  await userEvent.type(input, "doan nu");
+  expect(screen.queryByRole("option", { name: /Thiện Minh/ })).not.toBeInTheDocument();
+  await userEvent.keyboard("{Enter}");
+  expect(input).toHaveValue("Thục Đoan");
+  first.unmount();
+  const second = openEditor();
+  expect(await screen.findByLabelText("Giọng lồng tiếng")).toHaveValue("Thục Đoan");
+  second.unmount();
+  load.mockResolvedValue({ ...ready, dub_cloud: false });
+  const local = openEditor();
+  expect(await screen.findByLabelText("Giọng lồng tiếng")).toHaveValue("Thiện Minh");
+  local.unmount();
+  load.mockResolvedValue({ ...ready, options: { ...ready.options, dub_voice: "Thiện Minh" } });
+  openEditor();
+  expect(await screen.findByLabelText("Giọng lồng tiếng")).toHaveValue("Thiện Minh");
+});
+
+test("tạo để nghe thử không tự tải, dùng lại MP4 đến khi đổi lớp xuất", async () => {
+  const ready: Job = { ...job, default_dub_voice: "Thiện Minh", dub_voices: { "Thiện Minh": "Nam" } };
+  vi.spyOn(api, "getJob").mockResolvedValue(ready);
+  vi.spyOn(api, "listGlossary").mockResolvedValue([]);
+  vi.spyOn(api, "getSegments").mockResolvedValue([
+    { idx: 0, start_ms: 0, end_ms: 1000, zh: "你好", vi: "Chào", edited: false },
+  ]);
+  const submit = vi.spyOn(api, "dubJob").mockResolvedValue({
+    ...ready, status: "done", outputs: ["dub"], options: { ...ready.options, dub_voice: "Thiện Minh",
+      dub_background: "separate", dub_background_volume: 25, dub_layers: { subtitles: true, logo: false } },
+  });
+  const download = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+  const { container } = openEditor();
+  await screen.findByTestId("segment-row");
+  expect(screen.getByRole("button", { name: "Nghe thử" })).toBeDisabled();
+  await userEvent.click(screen.getByRole("button", { name: "Tạo lồng tiếng" }));
+  await screen.findByText(/Sẵn sàng tải MP4/);
+  await userEvent.click(screen.getByRole("button", { name: "Nghe thử" }));
+  expect(container.querySelector("video")?.src).toContain("download?type=dub");
+  expect(play).toHaveBeenCalledOnce();
+  expect(download).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByTestId("render-button"));
+  expect(download).toHaveBeenCalledOnce();
+  expect(submit).toHaveBeenCalledOnce();
+  await userEvent.click(screen.getByLabelText("Thêm phụ đề"));
+  await userEvent.click(screen.getByTestId("render-button"));
+  expect(submit).toHaveBeenCalledTimes(2);
+});
+
+test("xuất gộp mặc định và chỉ tự tải một lần khi có MP4 hoàn tất", async () => {
+  const ready: Job = { ...job, options: { ...job.options, watermark: "Logo" },
+    default_dub_voice: "Thiện Minh", dub_voices: { "Thiện Minh": "Nam" } };
+  const layers = { subtitles: true, logo: true };
+  const getJob = vi.spyOn(api, "getJob").mockResolvedValue(ready);
+  vi.spyOn(api, "listGlossary").mockResolvedValue([]);
+  vi.spyOn(api, "getSegments").mockResolvedValue([
+    { idx: 0, start_ms: 0, end_ms: 1000, zh: "你好", vi: "Chào", edited: false },
+  ]);
+  const submit = vi.spyOn(api, "dubJob").mockResolvedValue({ ...ready, status: "render_queued" });
+  const download = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  openEditor();
+  await screen.findByTestId("segment-row");
+  for (const label of ["Thêm phụ đề", "Thêm lồng tiếng", "Thêm logo"]) {
+    expect(screen.getByLabelText(label)).toBeChecked();
+  }
+  await userEvent.click(screen.getByTestId("render-button"));
+  expect(submit).toHaveBeenCalledWith("clip", "Thiện Minh", "separate", 25, false, layers);
+  expect(download).not.toHaveBeenCalled();
+  getJob.mockResolvedValue({ ...ready, status: "done", outputs: ["mp4", "dub"],
+    options: { ...ready.options, dub_layers: layers, render_layers: layers, render_mode: "dub" } });
+  const link = await screen.findByRole("link", { name: "Tải MP4 phụ đề + lồng tiếng + logo" }, { timeout: 3500 });
+  expect(download).toHaveBeenCalledTimes(1);
+  expect(download.mock.instances[0]).toHaveAttribute("href", link.getAttribute("href"));
+  expect(link).toHaveAttribute("href", "/api/jobs/clip/download?type=dub");
+  expect(screen.queryByTestId("download-mp4")).not.toBeInTheDocument();
+  await userEvent.click(screen.getByLabelText("Thêm logo"));
+  expect(download).toHaveBeenCalledTimes(1);
+});
+
+test("đổi giọng cũ không có trên Cloud trước khi gửi yêu cầu lồng tiếng v4", async () => {
+  const ready: Job = {
+    ...job, dub_cloud: true, options: { ...job.options, dub_voice: "Ngọc Trân" },
+    dub_voices: { "Thiện Minh": "Nam", "Duyên Hà My": "Nữ" }, default_dub_voice: "Thiện Minh",
+  };
+  vi.spyOn(api, "getJob").mockResolvedValue(ready);
+  vi.spyOn(api, "listGlossary").mockResolvedValue([]);
+  vi.spyOn(api, "getSegments").mockResolvedValue([
+    { idx: 0, start_ms: 0, end_ms: 3000, zh: "", vi: "Chào", edited: false },
+  ]);
+  const exportDub = vi.spyOn(api, "dubJob").mockResolvedValue(ready);
+  openEditor();
+  const button = await screen.findByRole("button", { name: "Xuất & tải MP4" });
+  expect(screen.getByText(/VieNeu Cloud v4.*tính phí/)).toBeVisible();
+  expect(button).toBeDisabled();
+  await userEvent.type(screen.getByLabelText("Giọng lồng tiếng"), "duyen");
+  await userEvent.click(screen.getByRole("option", { name: /Duyên Hà My/ }));
+  await userEvent.click(button);
+  expect(exportDub).toHaveBeenCalledWith("clip", "Duyên Hà My", "separate", 25, true, { subtitles: true, logo: false });
+});
+
 test("chọn giọng và lưu câu đã sửa trước khi xuất riêng bản lồng tiếng", async () => {
   const ready: Job = { ...job, default_dub_voice: "Thiện Minh", dub_voices: {
     "Thiện Minh": "Nam miền Bắc", "Ngọc Trân": "Nữ miền Trung",
@@ -140,116 +473,45 @@ test("chọn giọng và lưu câu đã sửa trước khi xuất riêng bản l
   openEditor();
   const voice = await screen.findByRole("combobox", { name: "Giọng lồng tiếng" });
   expect(voice).toHaveValue("Thiện Minh");
-  await userEvent.selectOptions(voice, "Ngọc Trân");
+  await userEvent.type(voice, "mien trung");
+  await userEvent.keyboard("{Enter}");
   fireEvent.change(await screen.findByTestId("vi-input"), { target: { value: "Chào bạn" } });
-  await userEvent.click(screen.getByRole("button", { name: "Tạo MP4 lồng tiếng" }));
+  await userEvent.click(screen.getByLabelText("Thêm phụ đề"));
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  await userEvent.click(screen.getByRole("button", { name: "Xuất & tải MP4" }));
   expect(save).toHaveBeenCalledWith("clip", [{ ...line, vi: "Chào bạn" }]);
-  expect(exportDub).toHaveBeenCalledWith("clip", "Ngọc Trân", "separate", 25);
+  expect(exportDub).toHaveBeenCalledWith("clip", "Ngọc Trân", "separate", 25, false, { subtitles: false, logo: false });
   expect(save.mock.invocationCallOrder[0]).toBeLessThan(exportDub.mock.invocationCallOrder[0]);
   expect(await screen.findByRole("link", { name: "Tải MP4 lồng tiếng" }))
     .toHaveAttribute("href", "/api/jobs/clip/download?type=dub");
   expect(screen.queryByTestId("download-mp4")).not.toBeInTheDocument();
 });
 
-test("tạo nhân vật, gán nhiều dòng và lưu cùng phụ đề trước khi lồng tiếng", async () => {
-  const ready: Job = { ...job, default_dub_voice: "Thiện Minh", dub_voices: {
-    "Thiện Minh": "Nam miền Bắc", "Ngọc Trân": "Nữ miền Trung",
-  } };
-  const lines = [
-    { idx: 0, start_ms: 0, end_ms: 1000, zh: "你好", vi: "Xin chào", edited: false },
-    { idx: 1, start_ms: 1000, end_ms: 2000, zh: "谢谢", vi: "Cảm ơn", edited: false },
-    { idx: 2, start_ms: 2000, end_ms: 3000, zh: "再见", vi: "Tạm biệt", edited: false },
-  ];
-  vi.spyOn(api, "getJob").mockResolvedValue(ready);
+test("mở bản gốc chưa dịch, chỉ dịch khi bấm nút và giữ kết quả trong nháp", async () => {
+  vi.spyOn(api, "getJob").mockResolvedValue(job);
   vi.spyOn(api, "listGlossary").mockResolvedValue([]);
-  vi.spyOn(api, "getSegments").mockResolvedValue(lines);
-  const save = vi.spyOn(api, "putCharacterSegments").mockImplementation(async (_, segments) => segments);
-  const exportDub = vi.spyOn(api, "dubJob").mockResolvedValue(ready);
-  openEditor();
-
-  await userEvent.click(await screen.findByRole("button", { name: "Thêm nhân vật" }));
-  await userEvent.clear(screen.getByRole("textbox", { name: "Tên nhân vật 1" }));
-  await userEvent.type(screen.getByRole("textbox", { name: "Tên nhân vật 1" }), "Nữ chính");
-  await userEvent.selectOptions(screen.getByRole("combobox", { name: "Giọng nhân vật 1" }), "Ngọc Trân");
-  await userEvent.click(screen.getByRole("checkbox", { name: "Chọn dòng 1 để gán nhân vật" }));
-  await userEvent.click(screen.getByRole("checkbox", { name: "Chọn dòng 3 để gán nhân vật" }));
-  await userEvent.selectOptions(screen.getByRole("combobox", { name: /Gán cho các dòng đã chọn/ }), "character-1");
-  await userEvent.click(screen.getByRole("button", { name: "Gán nhân vật" }));
-  expect(screen.getByRole("combobox", { name: "Nhân vật dòng 1" })).toHaveValue("character-1");
-  expect(screen.getByRole("combobox", { name: "Nhân vật dòng 2" })).toHaveValue("");
-  expect(screen.getByRole("combobox", { name: "Nhân vật dòng 3" })).toHaveValue("character-1");
-  await userEvent.click(screen.getByRole("button", { name: "Tạo MP4 lồng tiếng" }));
-  expect(save).toHaveBeenCalledWith("clip", [
-    { ...lines[0], dub_character: "character-1" }, lines[1], { ...lines[2], dub_character: "character-1" },
-  ], [{ id: "character-1", name: "Nữ chính", voice: "Ngọc Trân" }]);
-  expect(save.mock.invocationCallOrder[0]).toBeLessThan(exportDub.mock.invocationCallOrder[0]);
-});
-
-test("đổi giọng nhân vật nhắc tạo lại và xóa nhân vật trả dòng về mặc định", async () => {
-  const character = { id: "c1", name: "Vai nữ", voice: "Ngọc Trân" };
-  const ready: Job = { ...job, status: "done", outputs: ["dub"], default_dub_voice: "Thiện Minh",
-    options: { ...job.options, dub_voice: "Thiện Minh", dub_characters: [character] },
-    dub_voices: { "Thiện Minh": "Nam", "Ngọc Trân": "Nữ" } };
-  const line = { idx: 0, start_ms: 0, end_ms: 3000, zh: "你好", vi: "Xin chào", edited: false,
-    dub_character: "c1" };
-  vi.spyOn(api, "getJob").mockResolvedValue(ready);
-  vi.spyOn(api, "listGlossary").mockResolvedValue([]);
-  vi.spyOn(api, "getSegments").mockResolvedValue([line]);
-  vi.spyOn(api, "getDubReport").mockResolvedValue({ voice: "Thiện Minh", lines: [
-    { idx: 0, vi: line.vi, voice: "Ngọc Trân", speed: 1, slot_ms: 3000, natural_ms: 500, voice_ms: 500 },
-  ] });
-  const save = vi.spyOn(api, "putCharacterSegments").mockImplementation(async (_, segments) => segments);
-  openEditor();
-
-  const voice = await screen.findByRole("combobox", { name: "Giọng nhân vật 1" });
-  await userEvent.selectOptions(voice, "Thiện Minh");
-  expect(await screen.findByRole("status")).toHaveTextContent("1 dòng đã đổi giọng đọc");
-  expect(screen.queryByRole("link", { name: "Tải MP4 lồng tiếng" })).not.toBeInTheDocument();
-  await userEvent.click(screen.getByRole("button", { name: "Xóa nhân vật Vai nữ" }));
-  expect(screen.getByRole("combobox", { name: "Nhân vật dòng 1" })).toHaveValue("");
-  await userEvent.click(screen.getByTestId("save-button"));
-  expect(save).toHaveBeenCalledWith("clip", [{ ...line, dub_character: null }], []);
-});
-
-test("duyệt gợi ý người nói, giữ phân vai cũ và chỉ gán những dòng khớp rõ", async () => {
-  const character = { id: "c1", name: "Vai cũ", voice: "Thiện Minh" };
-  const ready: Job = { ...job, options: { ...job.options, dub_characters: [character] },
-    default_dub_voice: "Thiện Minh", dub_voices: { "Thiện Minh": "Nam", "Ngọc Trân": "Nữ" } };
-  const lines = [
-    { idx: 0, start_ms: 0, end_ms: 1000, zh: "一", vi: "Một", edited: false, dub_character: "c1" },
-    { idx: 1, start_ms: 1000, end_ms: 2000, zh: "二", vi: "Hai", edited: false },
-    { idx: 2, start_ms: 2000, end_ms: 3000, zh: "三", vi: "Ba", edited: false },
-    { idx: 3, start_ms: 3000, end_ms: 4000, zh: "四", vi: "Bốn", edited: false },
-  ];
-  vi.spyOn(api, "getJob").mockResolvedValue(ready);
-  vi.spyOn(api, "listGlossary").mockResolvedValue([]);
-  vi.spyOn(api, "getSegments").mockResolvedValue(lines);
-  vi.spyOn(api, "suggestSpeakers").mockResolvedValue([
-    { speaker: "A", start_ms: 0, end_ms: 2000 },
-    { speaker: "B", start_ms: 2000, end_ms: 3000 },
-    { speaker: "A", start_ms: 3000, end_ms: 3600 },
-    { speaker: "B", start_ms: 3400, end_ms: 4000 },
+  vi.spyOn(api, "getSegments").mockResolvedValue([
+    { idx: 0, start_ms: 0, end_ms: 1000, zh: "你好", vi: "", edited: false },
   ]);
-  const save = vi.spyOn(api, "putCharacterSegments").mockImplementation(async (_, segments) => segments);
+  const translate = vi.spyOn(api, "translateAll").mockResolvedValue({ translations: { 0: "Chào" }, errors: {} });
   openEditor();
-
-  await userEvent.click(await screen.findByRole("button", { name: "Tự nhận diện người nói" }));
-  expect(await screen.findByText(/Chưa xác định: 1 dòng chưa gán\./)).toHaveTextContent("Dòng 4.");
-  expect(screen.getByText("Người nói 1 · dòng 2")).toBeVisible();
-  await userEvent.selectOptions(screen.getByRole("combobox", { name: "Gán người nói 1 vào nhân vật" }), "c1");
-  expect(save).not.toHaveBeenCalled();
-  await userEvent.click(screen.getByRole("button", { name: "Áp dụng gợi ý" }));
-  expect(screen.getByRole("combobox", { name: "Nhân vật dòng 1" })).toHaveValue("c1");
-  expect(screen.getByRole("combobox", { name: "Nhân vật dòng 2" })).toHaveValue("c1");
-  expect(screen.getByRole("combobox", { name: "Nhân vật dòng 3" })).toHaveValue("speaker-1");
-  expect(screen.getByRole("combobox", { name: "Nhân vật dòng 4" })).toHaveValue("");
-  await userEvent.click(screen.getByTestId("save-button"));
-  expect(save).toHaveBeenCalledWith("clip", [
-    lines[0], { ...lines[1], dub_character: "c1" }, { ...lines[2], dub_character: "speaker-1" }, lines[3],
-  ], [character, { id: "speaker-1", name: "Người nói 2", voice: "Ngọc Trân" }]);
+  expect(await screen.findByTestId("vi-input")).toHaveValue("");
+  mockTranslationDialog();
+  expect(screen.getByRole("button", { name: "Dịch dòng 1" })).toBeEnabled();
+  expect(screen.queryByRole("link", { name: "Tải SRT" })).not.toBeInTheDocument();
+  await userEvent.click(screen.getByLabelText("Thêm lồng tiếng"));
+  expect(screen.getByTestId("render-button")).toBeDisabled();
+  await userEvent.selectOptions(screen.getByLabelText("Cách dịch"), "joint");
+  expect(translate).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByRole("button", { name: "Dịch tất cả" }));
+  await userEvent.click(screen.getByRole("button", { name: "Bắt đầu dịch" }));
+  expect(translate).toHaveBeenCalledWith("clip", expect.any(AbortSignal), "joint", "");
+  expect(screen.getByTestId("vi-input")).toHaveValue("Chào");
+  expect(screen.getByTestId("save-button")).toBeEnabled();
+  expect(screen.getByTestId("render-button")).toBeEnabled();
 });
 
-test("hiển thị hai bản và chỉ yêu cầu dịch bản người dùng chọn", async () => {
+test("hiển thị hai bản và chọn nguồn mà không yêu cầu dịch", async () => {
   vi.spyOn(api, "getJob").mockResolvedValue({ ...job, status: "source_review" });
   vi.spyOn(api, "listGlossary").mockResolvedValue([]);
   const line = { idx: 0, start_ms: 0, end_ms: 3000, vi: "", edited: false };
@@ -261,13 +523,13 @@ test("hiển thị hai bản và chỉ yêu cầu dịch bản người dùng ch
   openEditor();
   expect(await screen.findByText("声音")).toBeVisible();
   expect(screen.getByText("画面")).toBeVisible();
-  const confirm = screen.getByRole("button", { name: "Dịch bản đã chọn" });
+  const confirm = screen.getByRole("button", { name: "Dùng bản đã chọn" });
   expect(confirm).toBeDisabled();
   await userEvent.click(screen.getByRole("radio", { name: "Bản từ chữ trên video" }));
-  await userEvent.selectOptions(screen.getByRole("combobox", { name: "Cách dịch" }), "joint");
+  expect(screen.queryByRole("combobox", { name: "Cách dịch" })).not.toBeInTheDocument();
   await userEvent.click(confirm);
   expect(choose).toHaveBeenCalledTimes(1);
-  expect(choose).toHaveBeenCalledWith("clip", "ocr", "joint");
+  expect(choose).toHaveBeenCalledWith("clip", "ocr");
 });
 
 test("xem trước bản dịch OCR theo vị trí chữ và có thể chuyển sang chèn bình thường", async () => {
@@ -290,8 +552,9 @@ test("xem trước bản dịch OCR theo vị trí chữ và có thể chuyển 
   expect(overlay).toHaveTextContent("Xin chào");
   await userEvent.selectOptions(screen.getByRole("combobox", { name: "Cách chèn phụ đề" }), "normal");
   expect(overlay).toHaveStyle({ bottom: "4%" });
+  await userEvent.click(screen.getByLabelText("Thêm lồng tiếng"));
   await userEvent.click(screen.getByTestId("render-button"));
-  await waitFor(() => expect(renderJob).toHaveBeenCalledWith("clip"));
+  await waitFor(() => expect(renderJob).toHaveBeenCalledWith("clip", { subtitles: true, logo: false }));
   expect(patch).toHaveBeenCalledWith("clip", {
     ...ocrJob.options, subtitle_bottom_pct: 4, subtitle_placement: "normal",
   });
@@ -315,7 +578,8 @@ test("báo câu lồng tiếng bị đè và tăng tốc riêng dòng đó cho v
   await userEvent.click(screen.getByRole("button", { name: "Tăng tốc vừa khung (1,7x)" }));
   expect(screen.getByRole("spinbutton", { name: "Tốc độ đọc dòng 1" })).toHaveValue(1.7);
   expect(screen.getByText("Tạo lại MP4 lồng tiếng để áp dụng.")).toBeVisible();
-  await userEvent.click(screen.getByRole("button", { name: "Tạo MP4 lồng tiếng" }));
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  await userEvent.click(screen.getByRole("button", { name: "Xuất & tải MP4" }));
   expect(save).toHaveBeenCalledWith("clip", [{ ...line, dub_speed: 1.7 }]);
   expect(exportDub).toHaveBeenCalled();
 
@@ -344,12 +608,14 @@ test("nhắc áp dụng lồng tiếng khi bản cũ bị xóa vì đổi tốc 
     "Bản lồng tiếng chưa cập nhật: 1 dòng đã đổi câu hoặc tốc độ đọc, đổi âm thanh nền.");
   fireEvent.change(screen.getByRole("slider", { name: "Âm lượng nền khi có lời" }), { target: { value: "40" } });
   getJob.mockResolvedValue({ ...base, outputs: ["mp4", "dub"] });
-  await userEvent.click(screen.getByTestId("apply-dub"));
-  expect(exportDub).toHaveBeenCalledWith("clip", "Ngọc Trân", "duck", 40);
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  await userEvent.click(screen.getByTestId("render-button"));
+  expect(exportDub).toHaveBeenCalledWith("clip", "Ngọc Trân", "duck", 40, false, { subtitles: true, logo: false });
   expect(save).not.toHaveBeenCalled();
 
   const video = container.querySelector("video")!;
   expect(video.getAttribute("src")).toBe("/api/jobs/clip/video");
+  vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
   await userEvent.click(await screen.findByRole("button", { name: "Nghe bản lồng tiếng" }));
   expect(video.getAttribute("src")).toMatch(/^\/api\/jobs\/clip\/download\?type=dub&v=/);
 });

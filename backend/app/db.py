@@ -4,7 +4,24 @@ from contextlib import contextmanager
 from sqlalchemy import create_engine, event, inspect, text
 from sqlalchemy.orm import Session, sessionmaker
 
-from .models import Base
+from .models import Base, DialectPack
+
+DIALECT_DEFAULTS = {
+    "Tiếng Huế (gợi ý)": [
+        ("thế nào", "răng"), ("mày", "mi"), ("tao", "tau"), ("gì", "chi"),
+        ("đâu", "mô"), ("sao", "răng"), ("vậy", "rứa"), ("này", "ni"), ("đó", "nớ"), ("kia", "tê"),
+    ],
+    "Miền Nam (gợi ý)": [
+        ("quả dứa", "trái thơm"), ("đi vào", "đi vô"), ("bố", "ba"), ("mẹ", "má"),
+        ("tôi", "tui"), ("bát", "chén"), ("thìa", "muỗng"), ("ngô", "bắp"),
+        ("lạc", "đậu phộng"), ("vâng", "dạ"),
+    ],
+    "Miền Bắc (gợi ý)": [
+        ("ba má", "bố mẹ"), ("trái thơm", "quả dứa"), ("đậu phộng", "lạc"), ("đi vô", "đi vào"),
+        ("má", "mẹ"), ("tui", "tôi"), ("chén", "bát"), ("muỗng", "thìa"),
+        ("bắp", "ngô"), ("hổng", "không"),
+    ],
+}
 
 
 class Database:
@@ -19,7 +36,15 @@ class Database:
                 conn.execute("PRAGMA foreign_keys=ON")
                 conn.execute("PRAGMA journal_mode=WAL")
 
+        new_dialect_table = not inspect(self.engine).has_table("dialect_packs")
         Base.metadata.create_all(self.engine)
+        if new_dialect_table:
+            with Session(self.engine) as session:
+                session.add_all(
+                    DialectPack(name=name, rules=[{"source": source, "target": target} for source, target in rules])
+                    for name, rules in DIALECT_DEFAULTS.items()
+                )
+                session.commit()
         self._add_missing_columns()
         self._factory = sessionmaker(self.engine, expire_on_commit=False)
 

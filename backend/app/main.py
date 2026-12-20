@@ -7,10 +7,11 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from .api import auth, glossary, health, jobs, model_settings, segments
+from .api import auth, dialect, douyin, glossary, health, jobs, model_settings, segments, shortcuts
 from .api.auth import get_current_user, initialize_default_account
 from .config import Settings, get_settings
 from .db import Database
+from .douyin_download import DouyinDownloads
 from .errors import AppError
 from .model_manager import ModelManager
 from .pipeline.factory import make_asr, make_translator
@@ -41,12 +42,14 @@ def create_app(
     initialize_default_account(db, settings)
     model_manager = ModelManager(settings)
     worker = Worker(db, settings, asr or make_asr(settings), translator or make_translator(settings), model_manager)
+    douyin_downloads = DouyinDownloads(settings.data_dir)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         if start_worker:
             worker.start()
         yield
+        douyin_downloads.stop()
         if start_worker:
             worker.stop()
         if worker.model_execution.acquire(blocking=False):
@@ -58,6 +61,7 @@ def create_app(
     app = FastAPI(title="video-sub", lifespan=lifespan)
     app.state.settings, app.state.db, app.state.worker = settings, db, worker
     app.state.model_manager = model_manager
+    app.state.douyin = douyin_downloads
 
     @app.exception_handler(AppError)
     async def _app_error(_: Request, e: AppError):
@@ -74,7 +78,8 @@ def create_app(
 
     app.include_router(auth.router, prefix="/api")
     app.include_router(health.router, prefix="/api")
-    for r in (jobs.router, segments.router, glossary.router, model_settings.router):
+    app.include_router(shortcuts.router, prefix="/api")
+    for r in (jobs.router, segments.router, glossary.router, model_settings.router, dialect.router, douyin.router):
         app.include_router(r, prefix="/api", dependencies=[Depends(get_current_user)])
 
     dist = web_dir or Path(__file__).resolve().parents[2] / "frontend" / "dist"

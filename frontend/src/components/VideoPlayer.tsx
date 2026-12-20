@@ -4,10 +4,11 @@ import { wrapLines } from "../lib";
 
 type Props = {
   videoRef: RefObject<HTMLVideoElement>;
+  watermark?: string;
   src: string; caption: string; subtitleBottomPct: number; box?: SubtitleBox; onTime: (ms: number) => void;
 };
 
-export function VideoPlayer({ videoRef, src, caption, subtitleBottomPct, box, onTime }: Props) {
+export function VideoPlayer({ videoRef, src, caption, subtitleBottomPct, box, onTime, watermark }: Props) {
   useEffect(() => {
     const video = videoRef.current;
     if (!video?.requestVideoFrameCallback) return;
@@ -25,12 +26,13 @@ export function VideoPlayer({ videoRef, src, caption, subtitleBottomPct, box, on
     top: `${Math.min(0.9, box.y + box.height / 2) * 100}%`,
   } : { bottom: `${subtitleBottomPct}%` };
   return (
-    <div className="relative overflow-hidden rounded-xl bg-black">
-      <video ref={videoRef} src={src} controls playsInline className="block w-full"
+    <div className="relative mx-auto w-fit max-w-full overflow-hidden rounded-lg bg-black">
+      <video ref={videoRef} src={src} controls playsInline className="block max-h-[48vh] w-auto max-w-full"
         onLoadedMetadata={syncTime} onSeeked={syncTime} onPause={syncTime}
         onTimeUpdate={(e) => {
           if (e.currentTarget.paused || !e.currentTarget.requestVideoFrameCallback) syncTime(e);
         }} />
+      <div className="pointer-events-none absolute inset-0" style={{ containerType: "inline-size" }}>
       {box && (
         <div aria-hidden="true" className="pointer-events-none absolute bg-black"
           style={{
@@ -50,6 +52,13 @@ export function VideoPlayer({ videoRef, src, caption, subtitleBottomPct, box, on
           ))}
         </div>
       )}
+      {watermark && (
+        <span aria-hidden="true" className="pointer-events-none absolute right-[3%] top-[3%] whitespace-nowrap text-white/50"
+          style={{ fontFamily: "Arial, sans-serif", fontSize: `${Math.min(3.2, 80 / Array.from(watermark).length)}cqw` }}>
+          {watermark}
+        </span>
+      )}
+      </div>
     </div>
   );
 }

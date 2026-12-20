@@ -1,15 +1,13 @@
 import { useEffect, useState } from "react";
-import { api, type Job, type Segment, type Source, type TranslationMode } from "../api/client";
-import { TranslationModeSelect } from "./TranslationModeSelect";
+import { api, type Job, type Segment, type Source } from "../api/client";
 import { fmtTime } from "../lib";
 
 const LABELS = { audio: "Bản từ lời thoại", ocr: "Bản từ chữ trên video" };
 const SOURCES: Source[] = ["audio", "ocr"];
 
-export function SourceReview({ id, initialMode, onChoose, onSeek }: {
-  id: string; initialMode: TranslationMode; onChoose: (job: Job) => void; onSeek: (ms: number) => void;
+export function SourceReview({ id, onChoose, onSeek }: {
+  id: string; onChoose: (job: Job) => void; onSeek: (ms: number) => void;
 }) {
-  const [mode, setMode] = useState<TranslationMode>(initialMode);
   const [sources, setSources] = useState<Record<Source, Segment[]> | null>(null);
   const [selected, setSelected] = useState<Source | null>(null);
   const [busy, setBusy] = useState(false);
@@ -27,7 +25,7 @@ export function SourceReview({ id, initialMode, onChoose, onSeek }: {
     if (!selected) return;
     setBusy(true);
     setError("");
-    try { onChoose(await api.chooseSource(id, selected, mode)); }
+    try { onChoose(await api.chooseSource(id, selected)); }
     catch (e) { setError(e instanceof Error ? e.message : "Không chọn được nguồn để dịch."); }
     finally { setBusy(false); }
   }
@@ -35,7 +33,7 @@ export function SourceReview({ id, initialMode, onChoose, onSeek }: {
   return (
     <section className="surface space-y-3 p-5 text-sm">
       <h2 className="font-semibold">So sánh hai bản tiếng Trung</h2>
-      <p className="text-stone-600">Bấm vào mốc thời gian để xem lại. Chỉ bản được chọn mới được dịch.</p>
+      <p className="text-stone-600">Bấm vào mốc thời gian để xem lại. Chọn một bản để mở trong trình chỉnh sửa, chưa dịch ngay.</p>
       {error && <p role="alert" className="text-red-700">{error}</p>}
       {!sources && !error && <p>Đang tải hai bản nội dung…</p>}
       {sources && (
@@ -64,9 +62,8 @@ export function SourceReview({ id, initialMode, onChoose, onSeek }: {
           ))}
         </fieldset>
       )}
-      <TranslationModeSelect value={mode} onChange={setMode} disabled={busy} />
       <button disabled={!selected || busy} onClick={confirm}
-        className="btn-primary">Dịch bản đã chọn</button>
+        className="btn-primary">Dùng bản đã chọn</button>
     </section>
   );
 }

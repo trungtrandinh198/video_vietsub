@@ -30,7 +30,7 @@ if [ ! -x backend/.venv/bin/python ]; then
     python3 -m venv backend/.venv
 fi
 
-if ! backend/.venv/bin/python -c 'import uvicorn, pymysql' >/dev/null 2>&1; then
+if ! backend/.venv/bin/python -c 'import uvicorn, pymysql, playwright' >/dev/null 2>&1; then
     backend/.venv/bin/python -m pip install -r backend/requirements.txt
 fi
 

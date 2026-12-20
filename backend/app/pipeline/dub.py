@@ -10,9 +10,11 @@ from collections.abc import Callable
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from ..config import Settings
 from ..errors import AppError
-from . import audio
+from . import audio, render, steps
 from .types import Segment, contains_han
+from .vieneu_cloud import VieNeuCloud
 
 log = logging.getLogger(__name__)
 
@@ -132,10 +134,10 @@ def duck_expression(intervals: list[tuple[float, float]], level: float, fade: fl
     return f"1-{1 - level:.3f}*({bumps})"
 
 
-def _ffmpeg(args: list[str]) -> bytes:
+def _ffmpeg(args: list[str], *, cwd: Path | None = None) -> bytes:
     try:
         result = subprocess.run(["ffmpeg", "-nostdin", "-y", "-v", "error", *args],
-                                capture_output=True, check=True)
+                                capture_output=True, check=True, cwd=cwd)
     except FileNotFoundError as e:
         raise AppError("FFMPEG_MISSING", "Không tìm thấy FFmpeg trong PATH.", 500) from e
     except subprocess.CalledProcessError as e:
@@ -179,15 +181,25 @@ def _voice_key(voice: str, text: str) -> str:
 
 def _synthesize_cached(
     cache: Path, work: Path, lines: list[Segment], voice: str, on_progress: Callable[[int], None],
+    cloud: VieNeuCloud | None = None,
 ) -> list[Path]:
     """Chỉ tạo giọng cho câu chưa có trong cache; đổi tốc độ rồi lồng lại không cần chạy TTS."""
-    cache.mkdir(exist_ok=True)
+    if cloud:
+        cache = cache / "vieneu-v4"
+    cache.mkdir(parents=True, exist_ok=True)
     paths = [cache / f"{_voice_key(voice, line.vi)}.wav" for line in lines]
     missing: dict[Path, Segment] = {}
     for path, line in zip(paths, lines):
         if not path.is_file():
             missing.setdefault(path, line)
-    if missing:
+    if missing and cloud:
+        with cloud.client() as client:
+            for i, (path, line) in enumerate(missing.items(), 1):
+                clip = work / "cloud.wav"
+                cloud.speak(client, line.vi, voice, clip)
+                os.replace(clip, path)
+                on_progress(round(70 * i / len(missing)))
+    elif missing:
         synthesize(work, list(missing.values()), voice, on_progress)
         for i, path in enumerate(missing):
             os.replace(work / f"line-{i}.wav", path)
@@ -211,7 +223,7 @@ def _spoken_segments(segments: list[Segment]) -> list[Segment]:
         raise AppError(
             "DUB_UNTRANSLATED",
             f"Cột Tiếng Việt còn chữ Hán ở dòng {rows}{more}. Hãy dịch các dòng này, "
-            "hoặc để trống nếu không cần đọc, rồi chọn Tạo MP4 lồng tiếng.",
+            "hoặc để trống nếu không cần đọc, rồi chọn Xuất & tải MP4.",
             422,
         )
     if not spoken:
@@ -223,7 +235,8 @@ def render_dub(
     src: Path, segments: list[Segment], voice: str, on_progress: Callable[[int], None],
     speeds: dict[int, float] | None = None, background: str = DEFAULT_BACKGROUND,
     background_volume: int = DEFAULT_BACKGROUND_VOLUME,
-    voices: dict[int, str] | None = None,
+    *, options: dict, settings: Settings, fast: bool = True,
+    cloud: VieNeuCloud | None = None,
 ) -> Path:
     """Mỗi câu bắt đầu tại mốc phụ đề, đọc tự nhiên hoặc theo tốc độ riêng của dòng.
 
@@ -231,30 +244,17 @@ def render_dub(
     """
     if sys.byteorder != "little":
         raise AppError("DUB_FAILED", "Ghép lồng tiếng cần máy little-endian.", 500)
+    src = src.resolve()
     speeds = speeds or {}
-    voices = voices or {}
     spoken = _spoken_segments(segments)
     info = audio.probe(src)
+    ass, mask = steps.video_overlay(src.parent, segments, options, settings, info)
     duration_ms = info["duration_ms"]
     total_samples = round(duration_ms * RATE / 1000)
     report = []
     with TemporaryDirectory(prefix="dub-", dir=src.parent) as tmp:
         work = Path(tmp)
-        by_voice: dict[str, list[Segment]] = {}
-        for seg in spoken:
-            by_voice.setdefault(voices.get(seg.idx, voice), []).append(seg)
-        clips_by_idx: dict[int, Path] = {}
-        completed = 0
-        for line_voice, lines in by_voice.items():
-            count = len(lines)
-
-            def group_progress(p: int, done: int = completed, size: int = count) -> None:
-                on_progress(round((done * 70 + size * p) / len(spoken)))
-
-            paths = _synthesize_cached(src.parent / DUB_CACHE, work, lines, line_voice, group_progress)
-            clips_by_idx.update((seg.idx, path) for seg, path in zip(lines, paths))
-            completed += len(lines)
-        clips = [clips_by_idx[seg.idx] for seg in spoken]
+        clips = _synthesize_cached(src.parent / DUB_CACHE, work, spoken, voice, on_progress, cloud)
         track = bytearray(total_samples * 2)
         written_until = 0
         for i, (seg, clip) in enumerate(zip(spoken, clips)):
@@ -264,7 +264,7 @@ def render_dub(
             pcm, natural = _clip_pcm(clip, speed, seg.idx)
             written_until = _mix(track, start, pcm, written_until)
             report.append({
-                "idx": seg.idx, "vi": seg.vi, "voice": voices.get(seg.idx, voice), "speed": speed,
+                "idx": seg.idx, "vi": seg.vi, "voice": voice, "speed": speed,
                 "start_ms": round(start * 1000 / RATE),
                 "slot_ms": round(max(0, min(end, total_samples) - start) * 1000 / RATE),
                 "natural_ms": round(natural * 1000 / RATE), "voice_ms": round(len(pcm) / 2 * 1000 / RATE),
@@ -295,9 +295,16 @@ def render_dub(
                      "[bed][voice]amix=inputs=2:normalize=0:duration=first,alimiter=limit=0.95[a]")
         final = src.parent / DUB_OUTPUT
         out_mp4 = work / DUB_OUTPUT
-        _ffmpeg([*inputs, "-filter_complex", graph, "-map", "0:v:0", "-map", "[a]",
-                 "-c:v", "libx264", "-crf", "20", "-pix_fmt", "yuv420p", "-c:a", "aac",
-                 "-movflags", "+faststart", str(out_mp4)])
+        video_filter = []
+        if ass:
+            (work / "vi.ass").write_text(ass, encoding="utf-8")
+            video_filter = ["-vf", render.video_filter("vi.ass", mask)]
+
+        def mux(encoder: tuple[str, ...]) -> None:
+            _ffmpeg([*inputs, "-filter_complex", graph, "-map", "0:v:0", "-map", "[a]", *video_filter,
+                     *encoder, "-c:a", "aac", "-movflags", "+faststart", str(out_mp4)], cwd=work)
+
+        render.encode(mux, fast=fast, copy_video=not ass and info["copy_h264"])
         out_mp4.replace(final)
     summary = {"voice": voice, "background": background, "background_volume": background_volume,
                "background_used": used, "background_note": note, "lines": report}

@@ -20,7 +20,7 @@ test("tìm và lọc video, mở chi tiết rồi xem nội dung OCR đã lưu",
   ]);
   vi.spyOn(api, "getVideoDetails").mockResolvedValue({
     job: video, media: { size_bytes: 4096, duration_ms: 5000, width: 640, height: 360, has_audio: true },
-    media_error: null, transcript_sources: ["ocr"], segment_count: 1,
+    media_error: null, transcript_sources: ["ocr"], segment_count: 1, has_translation: true,
     events: [{ id: 1, kind: "export_finished", message: "Đã xuất video", detail: "MP4 lồng tiếng · Ngọc Trân", created_at: date }],
   });
   const getTranscript = vi.spyOn(api, "getTranscript").mockResolvedValue([

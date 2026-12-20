@@ -39,6 +39,19 @@ def _ass_escape(text: str) -> str:
     )
 
 
+def watermark_event(text: str, info: dict) -> str:
+    text = text.strip()
+    if not text:
+        return ""
+    width, height = info["width"], info["height"]
+    size = max(1, round(min(width * 0.038, height * 0.05, width * 0.94 / len(text))))
+    return (
+        f"Dialogue: 2,0:00:00.00,{_ass_time(info['duration_ms'])},Default,,0,{round(width * 0.03)},"
+        rf"{round(height * 0.03)},,{{\an9\fs{size}"
+        rf"\bord0\shad0\1c&HFFFFFF&\1a&H80&}}{_ass_escape(text)}" + "\n"
+    )
+
+
 def to_ass(
     segments: list[Segment],
     width: int,

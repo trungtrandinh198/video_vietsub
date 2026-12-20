@@ -2,12 +2,12 @@ import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api, DEFAULT_SUBTITLE_BOTTOM_PCT, type Segment, type Source, type VideoDetails } from "../api/client";
 import { Progress } from "../components/Progress";
-import { fmtDateTime, fmtTime, TRANSLATION_MODE_LABEL } from "../lib";
+import { VideoTitle } from "../components/VideoTitle";
+import { downloadLabel, fmtDateTime, fmtTime, TRANSLATION_MODE_LABEL } from "../lib";
 
 const SOURCE_LABEL = {
   audio: "Lời thoại (ASR)", ocr: "Chữ trên video (OCR)", compare: "Cả hai — chưa chọn nguồn",
 };
-const DOWNLOAD_LABEL = { mp4: "Tải MP4 phụ đề", dub: "Tải MP4 lồng tiếng", srt: "Tải SRT" };
 const sizeFormat = new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 2 });
 type Content = Source | "saved";
 
@@ -76,7 +76,7 @@ function Details({ id }: { id: string }) {
   const options = job?.options;
   const source = options?.subtitle_source ?? "audio";
   const placement = options?.subtitle_placement ?? (source === "ocr" ? "tracked" : "normal");
-  const files = [...(job?.outputs ?? []), ...(segment_count ? ["srt" as const] : [])];
+  const files = [...(job?.outputs ?? []), ...(data?.has_translation ? ["srt" as const] : [])];
   const tabs: Content[] = [...(segment_count ? ["saved" as const] : []), ...(transcript_sources ?? [])];
   const downloadClass = "btn-secondary";
 
@@ -91,7 +91,10 @@ function Details({ id }: { id: string }) {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0">
               <p className="eyebrow">Chi tiết video</p>
-              <h1 className="page-title mt-1 break-words">{job.filename}</h1>
+              <VideoTitle job={job} onSaved={(saved) => {
+                setData((current) => current && { ...current, job: saved });
+                setRefresh((n) => n + 1);
+              }} />
               <p className="text-xs text-stone-600">Mã video: {id}</p>
             </div>
             <Progress status={job.status} progress={job.progress} />
@@ -118,7 +121,7 @@ function Details({ id }: { id: string }) {
                   <dt>Âm thanh gốc</dt><dd>{media.has_audio ? "Có" : "Không"}</dd>
                 </>}
                 <dt>Nguồn phụ đề</dt><dd>{SOURCE_LABEL[source]}</dd>
-                <dt>Cách dịch</dt><dd>{TRANSLATION_MODE_LABEL[options?.translation_mode ?? "separate"]}</dd>
+                <dt>Cách dịch</dt><dd>{options?.translation_mode ? TRANSLATION_MODE_LABEL[options.translation_mode] : "Chọn trong trình chỉnh sửa"}</dd>
                 <dt>Phụ đề đã lưu</dt><dd>{segment_count ?? 0} dòng</dd>
                 <dt>Cỡ chữ</dt><dd>{options?.font_size ?? "—"}</dd>
                 <dt>Vị trí phụ đề</dt><dd>{source === "ocr" && placement === "tracked"
@@ -133,7 +136,7 @@ function Details({ id }: { id: string }) {
               <div className="flex flex-wrap gap-2">
                 {media && <a className={downloadClass} href={api.videoUrl(id)} download={job.filename}>Tải video gốc</a>}
                 {files.map((type) => (
-                  <a key={type} className={downloadClass} href={api.downloadUrl(id, type)}>{DOWNLOAD_LABEL[type]}</a>
+                  <a key={type} className={downloadClass} href={api.downloadUrl(id, type)}>{downloadLabel(type, job.options)}</a>
                 ))}
                 {!media && files.length === 0 && <p className="text-sm text-stone-600">Chưa có tệp để tải.</p>}
               </div>

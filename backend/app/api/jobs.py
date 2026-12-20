@@ -2,7 +2,7 @@ import uuid
 from pathlib import Path
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Form, Query, Request, UploadFile
+from fastapi import APIRouter, Body, Depends, Form, Query, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 from pydantic import ValidationError
 from sqlalchemy import func, select, update
@@ -13,11 +13,20 @@ from .. import activity
 from ..errors import AppError
 from ..model_manager import snapshot
 from ..models import Job, JobEvent, SegmentRow
-from ..pipeline import audio, dub, steps, subtitle
-from ..pipeline.types import DEFAULT_SUBTITLE_BOTTOM_PCT
-from ..schemas import ActivityOut, JobOut, MediaOut, Options, SegmentIO, SourceChoice, VideoDetails
+from ..pipeline import audio, dub, steps, subtitle, vieneu_cloud
+from ..pipeline.types import DEFAULT_SUBTITLE_BOTTOM_PCT, DEFAULT_WATERMARK
+from ..schemas import (
+    ActivityOut,
+    JobOut,
+    MediaOut,
+    Options,
+    RecognitionChoice,
+    SegmentIO,
+    SourceChoice,
+    VideoDetails,
+)
 from ..worker import RUNNING, can_render
-from .deps import get_db, get_job_or_404
+from .deps import cloud_enabled, dub_voices, get_db, get_job_or_404
 
 router = APIRouter()
 ALLOWED_EXT = {".mp4", ".mkv", ".mov", ".webm"}
@@ -82,24 +91,60 @@ def list_jobs(db: Session = Depends(get_db)):
 
 @router.get("/jobs/{job_id}", response_model=JobOut)
 def get_job(job_id: str, request: Request, db: Session = Depends(get_db)):
-    return _editor_job(get_job_or_404(db, job_id), request.app.state.settings.data_dir / job_id)
+    return _editor_job(get_job_or_404(db, job_id), request, db)
 
 
-def _editor_job(job: Job, d: Path) -> JobOut:
+@router.patch("/jobs/{job_id}/title", response_model=JobOut)
+def rename_job(job_id: str, request: Request, title: str = Body(embed=True), db: Session = Depends(get_db)):
+    job = get_job_or_404(db, job_id)
+    title = title.strip()
+    suffix = Path(job.filename).suffix
+    if suffix.lower() not in ALLOWED_EXT:
+        suffix = ""
+    if not title.strip(". ") or "/" in title or "\\" in title or not title.isprintable():
+        raise AppError("VALIDATION", "Tên video không hợp lệ. Không dùng dấu /, \\ hoặc ký tự điều khiển.", 422)
+    filename = title + suffix
+    if len(filename) > 255:
+        raise AppError("VALIDATION", "Tên video gồm cả đuôi tệp không được quá 255 ký tự.", 422)
+    if filename != job.filename:
+        activity.record(db, job_id, "renamed", "Đã đổi tên video", f"{job.filename} → {filename}")
+        job.filename = filename
+        db.commit()
+        db.refresh(job)
+    return _editor_job(job, request, db)
+
+
+def _editor_job(job: Job, request: Request, db: Session) -> JobOut:
+    d = request.app.state.settings.data_dir / job.id
+    cloud = cloud_enabled(db)
+    error = None
+    try:
+        voices = dub_voices(request, db) if can_render(job) or not cloud else {}
+    except AppError as exc:
+        voices, error = {}, exc.message
     return JobOut.model_validate(job).model_copy(update={
+        "options": {"watermark": DEFAULT_WATERMARK, **job.options},
         "outputs": [kind for kind, filename in (("mp4", "output.mp4"), ("dub", dub.DUB_OUTPUT))
-                    if (d / filename).is_file()],
-        "dub_voices": dub.DUB_VOICES,
-        "default_dub_voice": dub.DEFAULT_VOICE,
+                    if kind not in job.options.get("invalid_outputs", []) and (d / filename).is_file()],
+        "dub_cloud": cloud, "dub_error": error, "dub_voices": voices,
+        "default_dub_voice": dub.DEFAULT_VOICE if dub.DEFAULT_VOICE in voices else next(iter(voices), None),
     })
+
+
+def _has_translation(db: Session, job_id: str) -> bool:
+    return bool(db.scalar(select(select(SegmentRow.idx).where(
+        SegmentRow.job_id == job_id, SegmentRow.excluded.is_(False), func.trim(SegmentRow.vi) != "",
+    ).exists())))
 
 
 @router.get("/jobs/{job_id}/details", response_model=VideoDetails)
 def get_video_details(job_id: str, request: Request, db: Session = Depends(get_db)):
     job = get_job_or_404(db, job_id)
     d = request.app.state.settings.data_dir / job_id
-    current = _editor_job(job, d)
+    transcript_dir = steps.recognition_dir(d, job.options.get("recognition_generation"))
+    current = _editor_job(job, request, db)
     count = db.scalar(select(func.count()).select_from(SegmentRow).where(SegmentRow.job_id == job_id))
+    has_translation = _has_translation(db, job_id)
     events = [ActivityOut.model_validate(event) for event in db.scalars(
         select(JobEvent).where(JobEvent.job_id == job_id).order_by(JobEvent.id.desc())
     )]
@@ -115,14 +160,15 @@ def get_video_details(job_id: str, request: Request, db: Session = Depends(get_d
         media_error = e.message
     return VideoDetails(
         job=current, media=media, media_error=media_error, segment_count=count or 0, events=events,
-        transcript_sources=[source for source, filename in TRANSCRIPTS.items() if (d / filename).is_file()],
+        has_translation=has_translation,
+        transcript_sources=[source for source, filename in TRANSCRIPTS.items() if (transcript_dir / filename).is_file()],
     )
 
 
 @router.get("/jobs/{job_id}/transcripts/{source}", response_model=list[SegmentIO])
 def get_transcript(job_id: str, source: Literal["audio", "ocr"], request: Request, db: Session = Depends(get_db)):
-    get_job_or_404(db, job_id)
-    d = request.app.state.settings.data_dir / job_id
+    job = get_job_or_404(db, job_id)
+    d = steps.recognition_dir(request.app.state.settings.data_dir / job_id, job.options.get("recognition_generation"))
     try:
         return steps.load_segments(d / TRANSCRIPTS[source])
     except FileNotFoundError as e:
@@ -154,17 +200,22 @@ def patch_options(job_id: str, body: Options, request: Request, db: Session = De
     previous_position = job.options.get("subtitle_bottom_pct", DEFAULT_SUBTITLE_BOTTOM_PCT)
     changed_placement = steps.uses_subtitle_tracking(job.options) != steps.uses_subtitle_tracking(options)
     previous = Options.model_validate(job.options)
-    if (changed_placement or previous_position != body.subtitle_bottom_pct
+    options["watermark"] = body.watermark.strip() if "watermark" in body.model_fields_set else previous.watermark
+    changed_logo = previous.watermark != options["watermark"]
+    if (changed_logo or changed_placement or previous_position != body.subtitle_bottom_pct
             or previous.mask != body.mask or previous.font_size != body.font_size):
+        if changed_logo or job.options.get("dub_layers", {}).get("subtitles"):
+            (request.app.state.settings.data_dir / job_id / dub.DUB_OUTPUT).unlink(missing_ok=True)
         activity.record(db, job_id, "options_saved", "Đã lưu tùy chọn phụ đề",
-                        f"Cỡ chữ {body.font_size} · Vị trí {body.subtitle_bottom_pct}% từ đáy")
+                        f"Cỡ chữ {body.font_size} · Vị trí {body.subtitle_bottom_pct}% từ đáy"
+                        + (" · Đã đổi logo chữ" if changed_logo else ""))
         (request.app.state.settings.data_dir / job_id / "output.mp4").unlink(missing_ok=True)
         if job.status == "done":
             job.status = "review"
     job.options = options
     db.commit()
     db.refresh(job)
-    return _editor_job(job, request.app.state.settings.data_dir / job_id)
+    return _editor_job(job, request, db)
 
 
 @router.get("/jobs/{job_id}/tracking")
@@ -173,7 +224,9 @@ def get_tracking(job_id: str, request: Request, db: Session = Depends(get_db)):
     if job.options.get("subtitle_source") != "ocr" or not can_render(job):
         raise AppError("BAD_STATE", "Không có vị trí OCR để xem trước.", 409)
     try:
-        positions = steps.load_subtitle_tracking(request.app.state.settings.data_dir / job_id)
+        directory = steps.recognition_dir(request.app.state.settings.data_dir / job_id,
+                                          job.options.get("recognition_generation"))
+        positions = steps.load_subtitle_tracking(directory)
     except FileNotFoundError as e:
         raise AppError("NO_TRACKING", "Không tìm thấy vị trí OCR. Hãy chọn Chèn bình thường.", 404) from e
     return [{"start_ms": a, "end_ms": b, "box": box} for a, b, box in positions]
@@ -184,7 +237,9 @@ def list_sources(job_id: str, request: Request, db: Session = Depends(get_db)):
     job = get_job_or_404(db, job_id)
     if job.status != "source_review":
         raise AppError("BAD_STATE", "Công việc không ở bước chọn nguồn.", 409)
-    d = request.app.state.settings.data_dir / job_id
+    pending = job.options.get("recognition_pending")
+    d = steps.recognition_dir(request.app.state.settings.data_dir / job_id,
+                              pending["generation"] if pending else job.options.get("recognition_generation"))
     return {source: steps.load_segments(d / filename) for source, filename in TRANSCRIPTS.items()}
 
 
@@ -193,36 +248,103 @@ def choose_source(job_id: str, body: SourceChoice, request: Request, db: Session
     job = get_job_or_404(db, job_id)
     if job.status != "source_review":
         raise AppError("BAD_STATE", "Công việc không ở bước chọn nguồn.", 409)
-    d = request.app.state.settings.data_dir / job_id
+    pending = job.options.get("recognition_pending")
+    d = steps.recognition_dir(request.app.state.settings.data_dir / job_id,
+                              pending["generation"] if pending else job.options.get("recognition_generation"))
     if not steps.load_segments(d / TRANSCRIPTS[body.source]):
         raise AppError("EMPTY_SOURCE", "Nguồn này không có lời thoại để dịch.", 422)
-    options = {**job.options, "subtitle_source": body.source}
-    if body.translation_mode:
-        options["translation_mode"] = body.translation_mode
+    options = dict(job.options)
+    if pending:
+        options["recognition_pending"] = {**pending, "source": body.source}
+    else:
+        options.update(subtitle_source=body.source, translation_mode=body.translation_mode)
     result = db.execute(update(Job).where(Job.id == job_id, Job.status == "source_review").values(
         options=options, status="queued", progress=0,
     ))
     if result.rowcount != 1:
         raise AppError("BAD_STATE", "Nguồn phụ đề đã được chọn.", 409)
-    activity.record(db, job_id, "source_selected", "Đã chọn nguồn để dịch", activity.SOURCE_LABEL[body.source])
+    activity.record(db, job_id, "source_selected", "Đã chọn nguồn phụ đề", activity.SOURCE_LABEL[body.source])
     db.commit()
     db.refresh(job)
     request.app.state.worker.notify()
     return job
 
 
+@router.post("/jobs/{job_id}/recognize", response_model=JobOut, status_code=202)
+def recognize_again(job_id: str, body: RecognitionChoice, request: Request, db: Session = Depends(get_db)):
+    job = get_job_or_404(db, job_id)
+    if not can_render(job):
+        raise AppError("BAD_STATE", "Chỉ nhận dạng lại khi video đã sẵn sàng chỉnh sửa.", 409)
+    try:
+        steps.find_input(request.app.state.settings.data_dir / job_id)
+    except FileNotFoundError as exc:
+        raise AppError("NOT_FOUND", "Không tìm thấy video gốc.", 404) from exc
+    models = snapshot(db, request.app.state.settings)
+    options = {**job.options, "recognition_pending": {
+        "generation": uuid.uuid4().hex, "source": body.source, "previous_status": job.status,
+        "previous_error": job.error, "previous_failed_step": job.failed_step,
+        "models": {key: value for key, value in models.items() if key == "asr"},
+    }}
+    result = db.execute(update(Job).where(Job.id == job_id, Job.status == job.status).values(
+        options=options, status="queued", progress=0, error=None, failed_step=None,
+    ))
+    if result.rowcount != 1:
+        raise AppError("JOB_BUSY", "Công việc đã thay đổi. Hãy tải lại trang.", 409)
+    activity.record(db, job_id, "recognition_queued", "Đã yêu cầu nhận dạng lại", activity.SOURCE_LABEL[body.source])
+    db.commit()
+    db.refresh(job)
+    request.app.state.worker.notify()
+    return _editor_job(job, request, db)
+
+
+@router.post("/jobs/{job_id}/recognize/cancel", response_model=JobOut)
+def cancel_recognition(job_id: str, request: Request, db: Session = Depends(get_db)):
+    job = get_job_or_404(db, job_id)
+    pending = job.options.get("recognition_pending")
+    if not pending or job.status not in ("failed", "source_review"):
+        raise AppError("BAD_STATE", "Chỉ hủy được nhận dạng lại khi lỗi hoặc đang chọn nguồn.", 409)
+    options = dict(job.options)
+    del options["recognition_pending"]
+    previous = pending["previous_status"]
+    result = db.execute(update(Job).where(Job.id == job_id, Job.status == job.status).values(
+        options=options, status=previous, progress=100, error=pending.get("previous_error"),
+        failed_step=pending.get("previous_failed_step"),
+    ))
+    if result.rowcount != 1:
+        raise AppError("JOB_BUSY", "Công việc đã thay đổi. Hãy tải lại trang.", 409)
+    activity.record(db, job_id, "recognition_cancelled", "Đã hủy nhận dạng lại, giữ nguyên phụ đề cũ")
+    db.commit()
+    db.refresh(job)
+    return _editor_job(job, request, db)
+
+
 @router.post("/jobs/{job_id}/render", response_model=JobOut, status_code=202)
 def render_job(job_id: str, request: Request, mode: Literal["subtitle", "dub"] = "subtitle",
+               cloud: bool = False, subtitles: bool | None = None, logo: bool | None = None,
                voice: str | None = None, background: Literal["separate", "duck", "none"] | None = None,
                background_volume: int | None = Query(None, ge=0, le=100), db: Session = Depends(get_db)):
     job = get_job_or_404(db, job_id)
     if not can_render(job):
         raise AppError("BAD_STATE", "Chỉ xuất video khi đã dịch xong.", 409)
     selected_voice = voice if voice is not None else job.options.get("dub_voice", dub.DEFAULT_VOICE)
-    if mode == "dub" and selected_voice not in dub.DUB_VOICES:
-        raise AppError("BAD_VOICE", "Giọng lồng tiếng không hợp lệ.", 422)
     options = {**job.options, "render_mode": mode}
+    include_subtitles = mode == "subtitle" if subtitles is None else subtitles
+    if (include_subtitles or mode == "dub") and not _has_translation(db, job_id):
+        raise AppError("NO_TRANSLATION", "Hãy dịch hoặc nhập phụ đề tiếng Việt trước khi xuất.", 422)
+    has_logo = bool(options.get("watermark", DEFAULT_WATERMARK).strip())
+    if logo and not has_logo:
+        raise AppError("EMPTY_LOGO", "Hãy nhập nội dung logo hoặc bỏ chọn Thêm logo.", 422)
+    include_logo = has_logo if logo is None else logo
+    if mode != "dub" and not include_subtitles and not include_logo:
+        raise AppError("EMPTY_EXPORT", "Hãy chọn ít nhất một thành phần để xuất video.", 422)
+    options["render_layers"] = {"subtitles": include_subtitles, "logo": include_logo}
     if mode == "dub":
+        if cloud != cloud_enabled(db):
+            raise AppError("TTS_CHANGED", "Nguồn giọng đã đổi. Hãy tải lại trang và chọn lại giọng.", 409)
+        available = dub_voices(request, db)
+        if selected_voice not in available:
+            raise AppError("BAD_VOICE", "Hãy chọn lại giọng lồng tiếng phù hợp.", 422)
+        options["models"] = {**options.get("models", {}), "tts": vieneu_cloud.MODEL_ID if cloud else "vieneu-turbo"}
         options["dub_voice"] = selected_voice
         if background is not None:
             options["dub_background"] = background
@@ -245,6 +367,9 @@ def retry_job(job_id: str, request: Request, db: Session = Depends(get_db)):
     job = get_job_or_404(db, job_id)
     if job.status != "failed":
         raise AppError("BAD_STATE", "Chỉ thử lại được công việc bị lỗi.", 409)
+    if (job.failed_step == "rendering" and job.options.get("render_mode") == "dub"
+            and (job.options.get("models", {}).get("tts") == vieneu_cloud.MODEL_ID) != cloud_enabled(db)):
+        raise AppError("TTS_CHANGED", "Nguồn giọng đã đổi. Hãy mở video và tạo bản lồng tiếng mới.", 409)
     job.status = "render_queued" if job.failed_step == "rendering" else "queued"
     job.progress = 0
     detail = activity.export_label(job.options) if job.status == "render_queued" else None
@@ -271,6 +396,8 @@ def download(job_id: str, request: Request, type: str = "mp4", db: Session = Dep
     settings = request.app.state.settings
     stem = Path(job.filename).stem or "video"
     if type in ("mp4", "dub"):
+        if type in job.options.get("invalid_outputs", []):
+            raise AppError("NOT_FOUND", "Bản MP4 cũ không còn phù hợp sau khi nhận dạng lại. Hãy xuất lại.", 404)
         path = settings.data_dir / job_id / ("output.mp4" if type == "mp4" else dub.DUB_OUTPUT)
         label = "đã chèn phụ đề" if type == "mp4" else "lồng tiếng"
         if not path.is_file():
@@ -279,8 +406,8 @@ def download(job_id: str, request: Request, type: str = "mp4", db: Session = Dep
         return FileResponse(path, media_type="video/mp4", filename=f"{stem}{suffix}")
     if type == "srt":
         rows = db.scalars(select(SegmentRow).where(SegmentRow.job_id == job_id).order_by(SegmentRow.idx)).all()
-        if not rows:
-            raise AppError("NOT_FOUND", "Chưa có phụ đề.", 404)
+        if not any(r.vi.strip() and not r.excluded for r in rows):
+            raise AppError("NOT_FOUND", "Chưa có phụ đề tiếng Việt.", 404)
         segs = [steps.Segment(r.idx, r.start_ms, r.end_ms, r.zh, r.vi, r.excluded) for r in rows]
         body = subtitle.to_srt(segs, settings.max_line_chars)
         return Response(body, media_type="application/x-subrip; charset=utf-8",

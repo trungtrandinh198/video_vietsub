@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { api, type Job } from "../api/client";
 import { Progress } from "../components/Progress";
 import { Icon } from "../components/Icon";
+import { VideoTitle } from "../components/VideoTitle";
 import { fmtDateTime, isRunning, STATUS_LABEL } from "../lib";
 
 export function Jobs() {
@@ -97,7 +98,8 @@ export function Jobs() {
           <li key={j.id} className="flex flex-wrap items-center gap-4 px-5 py-4 transition hover:bg-slate-50/70">
             <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-500"><Icon name="film" className="h-5 w-5" /></span>
             <div className="min-w-[150px] flex-1">
-              <p className="truncate font-medium">{j.filename}</p>
+              <VideoTitle compact job={j} onSaved={(saved) => setJobs((items) =>
+                items.map((item) => item.id === saved.id ? saved : item))} />
               <p className="text-xs text-stone-600">Tải lên: {fmtDateTime(j.created_at)}</p>
               {j.status === "failed" && j.error && <p className="truncate text-xs text-red-700" title={j.error}>{j.error}</p>}
             </div>

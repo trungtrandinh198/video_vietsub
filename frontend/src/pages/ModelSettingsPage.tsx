@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, type LocalModel, type ModelSettings, type ModelStage } from "../api/client";
+import { ApiUsage } from "../components/ApiUsage";
 
 const stages: { key: ModelStage; label: string }[] = [
   { key: "asr", label: "Nhận dạng lời thoại" }, { key: "translate", label: "Dịch Trung → Việt" },
@@ -12,11 +13,13 @@ const profiles = [
     note: "Whisper Base + Qwen 1.5B thử nghiệm. Không yêu cầu GPU; nên thử độ chính xác trước." },
 ];
 const button = "btn-secondary";
+const isGemini = (m: LocalModel) => m.id === "gemini" || m.id.startsWith("gemini-");
 const size = (n: number) => n < 1024 ** 3 ? `${Math.round(n / 1024 ** 2)} MiB` : `${(n / 1024 ** 3).toFixed(1)} GiB`;
 
 export function ModelSettingsPage() {
   const [data, setData] = useState<ModelSettings | null>(null);
   const [input, setInput] = useState("");
+  const [geminiId, setGeminiId] = useState("");
   const [busy, setBusy] = useState("");
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -45,6 +48,9 @@ export function ModelSettingsPage() {
   }
 
   const progress = data?.progress;
+  const geminiModels = data?.entries.filter(isGemini) ?? [];
+  const activeGemini = geminiModels.find((m) => m.active);
+  const selectedGemini = geminiModels.find((m) => m.id === geminiId) ?? activeGemini ?? geminiModels[0];
   const locked = Boolean(busy || progress);
   const canActivate = (m?: LocalModel) => Boolean(m?.installed && m.check && !m.runtime_error);
   const modelName = (id: string) => data?.entries.find((model) => model.id === id)?.label ?? id;
@@ -52,11 +58,13 @@ export function ModelSettingsPage() {
   return (
     <section className="mx-auto max-w-6xl space-y-6">
       <header className="space-y-2">
-        <p className="eyebrow">Cài đặt / Model local</p>
+        <p className="eyebrow">Cài đặt / Model và API</p>
         <h1 className="page-title">Quản lý model</h1>
-        <p className="text-sm text-slate-500">Cài đặt → Chạy thử → Dùng mặc định cho video tải lên sau.</p>
+        <p className="text-sm text-slate-500">DeepL, Google Gemini và nguồn lồng tiếng áp dụng cho lượt tiếp theo, kể cả video cũ. Lượt đang chạy không đổi. Model local mặc định áp dụng cho video tải lên sau.</p>
+        <a href="/settings/dialects" className="text-sm text-indigo-700 underline">Bộ từ địa phương</a>
         {data && <p className="inline-block rounded-full bg-indigo-50 px-3 py-1 text-xs font-medium text-indigo-700">Máy hiện tại: {data.platform} · {data.architecture}</p>}
       </header>
+      <ApiUsage />
       {error && <p role="alert" className="rounded border border-red-300 bg-red-50 p-3 text-sm text-red-800">{error}</p>}
       {message && <p role="status" className="text-sm text-emerald-800">{message}</p>}
       {locked && (
@@ -66,6 +74,21 @@ export function ModelSettingsPage() {
             ? <progress aria-label="Tiến độ tải model" value={progress.done} max={progress.total} className="block w-full" />
             : <progress aria-label="Đang xử lý model" className="block w-full" />}
         </div>
+      )}
+      {data && data.fast_export !== undefined && (
+        <section className="surface space-y-2 p-5">
+          <label className="block font-semibold" htmlFor="export-mode">Xuất video MP4</label>
+          <select id="export-mode" className="field max-w-full" disabled={locked}
+            value={data.fast_export ? "fast" : "cpu"} onChange={(e) => {
+              const fast = e.currentTarget.value === "fast";
+              void act("Đang lưu chế độ xuất", () => api.setFastExport(fast));
+            }}>
+            <option value="fast">Nhanh · Tự động</option>
+            <option value="cpu">Chất lượng cao · CPU (x264)</option>
+          </select>
+          <p className="text-sm text-slate-600">Chế độ nhanh ưu tiên Apple VideoToolbox trên Mac, tự chuyển về CPU nếu lỗi.
+            Khi chỉ lồng tiếng, không thêm logo hay phụ đề, ứng dụng giữ nguyên luồng hình H.264 tương thích.</p>
+        </section>
       )}
       <div>
       <div className="mb-3"><h2 className="font-semibold text-slate-900">Cấu hình gợi ý</h2><p className="mt-1 text-xs text-slate-500">Chọn cấu hình phù hợp với thiết bị của bạn.</p></div>
@@ -95,7 +118,7 @@ export function ModelSettingsPage() {
             className="field min-w-0 flex-1" />
           <button type="submit" className={button} disabled={locked || !input.trim()}>Cài model</button>
         </div>
-        <p className="text-xs text-stone-600">Link chỉ dùng để chọn model được hỗ trợ; chưa nhập GGUF hay kết nối server từ xa.</p>
+        <p className="text-xs text-stone-600">Link chỉ dùng để chọn model Ollama được hỗ trợ. Để dùng API VieNeu, chọn ở mục Lồng tiếng Việt.</p>
       </form>
       {!data && !error && <p className="text-sm text-stone-600">Đang tải danh mục…</p>}
       {data && <>
@@ -103,23 +126,37 @@ export function ModelSettingsPage() {
           <section key={key} className="surface space-y-2 p-5">
             <h2 className="font-semibold">{label}</h2>
             <ul className="divide-y divide-stone-200">
-              {data.entries.filter((m) => m.stage === key).map((m) => (
+              {data.entries.filter((m) => m.stage === key && (!isGemini(m) || m === selectedGemini)).map((m) => (
                 <li key={m.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
                   <div className="min-w-0 flex-1">
-                    <p className="font-medium">{m.label} {m.active && <span className="text-xs text-emerald-800">· Mặc định</span>}</p>
+                    {isGemini(m) ? <>
+                      <label className="block font-medium" htmlFor="gemini-model">Google Gemini</label>
+                      <select id="gemini-model" className="field my-1 max-w-full" value={m.id} disabled={locked}
+                        onChange={(e) => setGeminiId(e.currentTarget.value)}>
+                        {geminiModels.map((model) => <option key={model.id} value={model.id}>{model.label}</option>)}
+                      </select>
+                      {activeGemini && <p className="text-xs text-emerald-800">Mặc định: {activeGemini.label}</p>}
+                    </> : <p className="font-medium">{m.label} {m.active && <span className="text-xs text-emerald-800">· Mặc định</span>}</p>}
                     <p className="text-sm text-stone-600">{m.note}</p>
-                    <p className="text-xs text-stone-600">
+                    {m.id === "deepl" ? <p className="text-xs text-stone-600">
+                      {m.installed ? "Đã cấu hình DEEPL_API_KEY · Tự nhận diện API Free hoặc Pro." : "Chưa có khóa API."}
+                    </p> : isGemini(m) ? <p className="text-xs text-stone-600">
+                      {m.installed ? "Đã cấu hình GEMINI_API_KEY · Không cần model trên máy." : "Chưa có khóa API."}
+                    </p> : m.id === "vieneu-v4" ? <p className="text-xs text-stone-600">
+                      {m.installed ? "Đã cấu hình VIENEU_KEY · Kiểm tra kết nối không tạo âm thanh." : "Chưa có khóa API."}
+                    </p> : <p className="text-xs text-stone-600">
                       {m.installed ? "Đã có model" : "Chưa cài"}{m.size_bytes ? ` · ${size(m.size_bytes)} trên đĩa` : ""}
                       {m.tag ? ` · ${m.tag}` : ""}
-                    </p>
+                    </p>}
                     {m.check && <p className="text-xs text-emerald-800">{m.check}</p>}
                     {m.runtime_error && <p className="break-words text-xs text-amber-800">{m.runtime_error}</p>}
                   </div>
                   <div className="flex flex-wrap gap-2">
-                    {!m.installed && <button type="button" className={button} disabled={locked || !!m.runtime_error}
+                    {!m.installed && !isGemini(m) && !["vieneu-v4", "deepl"].includes(m.id) && <button type="button" className={button} disabled={locked || !!m.runtime_error}
                       onClick={() => act(`Đang cài ${m.label}`, () => api.installModel(m.id))}>Cài đặt</button>}
                     <button type="button" className={button} disabled={locked || !m.installed || !!m.runtime_error}
-                      onClick={() => act(`Đang thử ${m.label}`, () => api.testModel(m.id))}>Chạy thử</button>
+                      onClick={() => act(`Đang thử ${m.label}`, () => api.testModel(m.id))}>
+                      {m.id === "vieneu-v4" ? "Kiểm tra kết nối" : m.id === "deepl" || isGemini(m) ? "Dịch thử" : "Chạy thử"}</button>
                     <button type="button" className={button} disabled={locked || m.active || !canActivate(m)}
                       onClick={() => act("Đang lưu mặc định", () => api.setDefaultModels([m.id]))}>Dùng mặc định</button>
                     {m.removable && m.installed && !m.active &&
