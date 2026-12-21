@@ -12,6 +12,8 @@
 }
 
 @layer components {
+  .mobile-nav-link { @apply flex min-h-14 items-center gap-2 rounded-xl border border-slate-700 px-3 text-sm font-medium text-slate-300 transition active:scale-[0.98]; }
+  .mobile-nav-link-active { @apply border-indigo-500/50 bg-indigo-500/20 text-white; }
   .editor-icon { @apply inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-slate-500 transition hover:bg-indigo-50 hover:text-indigo-700 disabled:opacity-40; }
   .editor-icon svg { @apply size-4; }
   .export-choice { @apply inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-2 text-xs font-medium text-slate-600 transition hover:border-indigo-300 has-checked:border-indigo-200 has-checked:bg-indigo-50 has-checked:text-indigo-800 has-disabled:cursor-not-allowed has-disabled:opacity-50; }
@@ -23,4 +25,31 @@
   .btn-secondary { @apply inline-flex items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 shadow-sm transition hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-700 disabled:cursor-not-allowed disabled:opacity-40; }
   .eyebrow { @apply text-[11px] font-bold uppercase tracking-[0.16em] text-indigo-600; }
   .page-title { @apply text-2xl font-semibold tracking-tight text-slate-900 sm:text-3xl; }
+}
+
+@media (max-width: 639px) {
+  body { overscroll-behavior-y: none; }
+  main { overflow-x: hidden; }
+  .btn-primary, .btn-secondary {
+    min-height: 44px;
+  }
+  button, a {
+    touch-action: manipulation;
+  }
+  button:active, a:active {
+    transform: scale(0.985);
+  }
+  .field {
+    min-height: 44px;
+    font-size: 16px;
+  }
+  input[type="number"] {
+    min-height: 44px;
+  }
+  .surface {
+    border-radius: 16px;
+  }
+  button, a[role="button"], select {
+    -webkit-tap-highlight-color: transparent;
+  }
 }
