@@ -47,8 +47,8 @@ if (-not (Test-Path $BackendPython)) {
 $DependencyCheck = @'
 import sys
 try:
-    import uvicorn, pymysql, playwright
-except Exception:
+    import uvicorn, pymysql, playwright, psutil
+except ImportError:
     sys.exit(1)
 '@
 & $BackendPython -c $DependencyCheck

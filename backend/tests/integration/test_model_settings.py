@@ -306,7 +306,7 @@ def test_gemini_verified_default_and_retranslation(data_dir, media, monkeypatch,
             pass
         url = f"/api/jobs/{job['id']}/segments"
         assert [s["vi"] for s in c.get(url).json()] == [f"Bản dịch {i}" for i in range(3)]
-        with app.state.worker.model_execution:
+        with app.state.worker.model_lock("whisper-small"):
             assert c.post(f"{url}/1/translate").json() == {"vi": "Bản dịch 0"}
             assert calls[2]["previous"] == [["大家好", "Bản dịch 0"]]
             preview = c.post(f"{url}/translate-all").json()
@@ -390,7 +390,7 @@ def test_deepl_overrides_saved_gemma_for_old_line_and_retry(data_dir, media, mon
         assert any("DeepL" in (event["detail"] or "") for event in c.get(f"{url}/details").json()["events"])
         with worker.db.session() as db:
             db.get(Job, job["id"]).options = job["options"]
-        with worker.model_execution:
+        with worker.model_lock("whisper-small"):
             assert c.post(f"{url}/segments/0/translate").json() == {"vi": "Xin chào"}
         assert len(calls) == 4
 
@@ -439,15 +439,13 @@ def test_deepl_default_joint_translation_and_single_line(data_dir, media, monkey
         error = c.post(f"{url}/1/translate")
         assert error.status_code == 502 and "hạn mức" in error.text and "private provider error" not in error.text
         assert len(requests) == 4
-        with app.state.worker.model_execution:
+        with app.state.worker.model_lock("whisper-small"):
             preview = c.post(f"{url}/translate-all")
             assert preview.status_code == 200
             assert [r["text"] for r in requests[4:]] == [["大家好"], ["欢迎收看"], ["我们开始吧"]]
             assert preview.json()["translations"] == {"0": "Câu mẫu", "1": "Con ếch 433斤", "2": "Câu mẫu"}
             assert preview.json()["errors"] == {}
             assert c.post(f"{url}/1/translate").json() == {"vi": "Câu mẫu"}
-        with app.state.worker._manual_cloud:
-            assert c.post(f"{url}/translate-all").status_code == 409
         assert len(requests) == 8
 
 
@@ -565,8 +563,8 @@ def test_install_test_and_activate_preserve_already_queued_video(data_dir, media
             pass
         assert c.get(f"/api/jobs/{old['id']}/segments").json()[0]["vi"] == "[VI] 大家好"
         old_url = f"/api/jobs/{old['id']}/segments"
-        with app.state.worker.model_execution:
-            assert c.post(f"{old_url}/translate-all").status_code == 409
+        with app.state.worker.model_lock("whisper-small"):
+            assert c.post(f"{old_url}/translate-all").status_code == 200
         saved = c.get(old_url).json()
         saved[1].update(zh="", vi="Dòng thủ công")
         saved = c.put(old_url, json=saved).json()

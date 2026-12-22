@@ -102,6 +102,7 @@ export type ModelSettings = {
   fast_export?: boolean;
   entries: LocalModel[]; platform: string; architecture: string; ocr_available: boolean;
   progress: { id: string; message: string; done: number | null; total: number | null } | null;
+  operations?: { id: string; message: string; done: number | null; total: number | null }[];
 };
 export type AuthUser = { username: string };
 export type DouyinStatus = {

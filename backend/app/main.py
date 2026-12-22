@@ -52,11 +52,8 @@ def create_app(
         douyin_downloads.stop()
         if start_worker:
             worker.stop()
-        if worker.model_execution.acquire(blocking=False):
-            try:
-                model_manager.close()
-            finally:
-                worker.model_execution.release()
+        if worker.is_idle() and not model_manager.has_operations():
+            model_manager.close()
 
     app = FastAPI(title="video-sub", lifespan=lifespan)
     app.state.settings, app.state.db, app.state.worker = settings, db, worker

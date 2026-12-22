@@ -1,5 +1,6 @@
 import logging
 import platform
+from contextlib import ExitStack
 
 import httpx
 from fastapi import APIRouter, Depends, Request
@@ -76,8 +77,10 @@ def model_settings(request: Request, db: Session = Depends(get_db)):
             "runtime_error": manager.runtime_error(model, error),
             "removable": model.id not in PROTECTED,
         })
+    progress = manager.progress_list()
     return {
-        "entries": entries, "progress": manager.progress, "platform": platform.system(),
+        "entries": entries, "progress": progress[0] if progress else None, "operations": progress,
+        "platform": platform.system(),
         "fast_export": fast_export(db),
         "architecture": platform.machine(), "ocr_available": platform.system() == "Darwin",
     }
@@ -94,8 +97,10 @@ def _operation(request: Request, value: str, db: Session, *, install: bool) -> d
     model = manager.get(value)
     if install and model.id in CLOUD_MODELS:
         raise AppError("MODEL_NOT_INSTALLABLE", "Dịch vụ API không cần cài model.", 422)
-    _lock(manager.operations, "Đang thực hiện thao tác model khác.")
+    operation_lock = manager.operation_lock(model.id)
+    operation_lock.acquire()
     execution_locked = False
+    execution_lock = worker.model_lock(model.id)
     try:
         tags, error = manager.tags() if model.tag else ({}, None)
         if problem := manager.runtime_error(model, error):
@@ -105,9 +110,8 @@ def _operation(request: Request, value: str, db: Session, *, install: bool) -> d
             return {"message": "Model đã có sẵn; không tải lại."}
         if not install and model.stage != "tts" and not before:
             raise AppError("MODEL_NOT_INSTALLED", "Cần cài model trước khi chạy thử.", 422)
-        if not install or model.stage == "tts":
-            _lock(worker.model_execution, "Có video đang xử lý. Hãy chạy thử model sau.")
-            execution_locked = True
+        execution_lock.acquire()
+        execution_locked = True
         manager.update_progress(model, "Đang chuẩn bị")
         if install and model.stage != "tts":
             manager.install(model)
@@ -126,10 +130,10 @@ def _operation(request: Request, value: str, db: Session, *, install: bool) -> d
         log.exception("Model operation failed for %s", model.id)
         raise AppError("MODEL_OPERATION_FAILED", f"Thao tác với model thất bại: {e}", 502) from e
     finally:
-        manager.progress = None
+        manager.clear_progress(model.id)
         if execution_locked:
-            worker.model_execution.release()
-        manager.operations.release()
+            execution_lock.release()
+        operation_lock.release()
 
 
 @router.post("/install")
@@ -148,8 +152,9 @@ def set_defaults(body: DefaultsInput, request: Request, db: Session = Depends(ge
     models = [manager.get(value) for value in body.models]
     if len({model.stage for model in models}) != len(models):
         raise AppError("MODEL_DEFAULTS_INVALID", "Chỉ chọn một model mặc định cho mỗi công đoạn.", 422)
-    _lock(manager.operations, "Đợi thao tác model hiện tại hoàn tất.")
-    try:
+    with ExitStack() as stack:
+        for model in sorted(models, key=lambda item: item.id):
+            stack.enter_context(manager.operation_lock(model.id))
         tags, error = manager.tags() if any(model.tag for model in models) else ({}, None)
         for model in models:
             fingerprint = manager.fingerprint(model, tags)
@@ -167,8 +172,6 @@ def set_defaults(body: DefaultsInput, request: Request, db: Session = Depends(ge
         if any(model.stage == "tts" for model in models):
             return {"message": "Đã lưu nguồn giọng cho lần lồng tiếng tiếp theo, kể cả video cũ."}
         return {"message": "Đã lưu mặc định cho các video tải lên sau."}
-    finally:
-        manager.operations.release()
 
 
 @router.delete("/{model_id}")
@@ -177,11 +180,13 @@ def remove_model(model_id: str, request: Request, db: Session = Depends(get_db))
     model = manager.get(model_id)
     if model.id in PROTECTED:
         raise AppError("MODEL_PROTECTED", "Model dự phòng đi kèm dự án không thể gỡ ở đây.", 409)
-    _lock(manager.operations, "Đợi thao tác model hiện tại hoàn tất.")
+    operation_lock = manager.operation_lock(model.id)
+    operation_lock.acquire()
     execution_locked = False
     worker = request.app.state.worker
+    execution_lock = worker.model_lock(model.id)
     try:
-        _lock(worker.model_execution, "Có video đang xử lý. Hãy gỡ model sau.")
+        _lock(execution_lock, "Model đang được sử dụng. Hãy gỡ model sau.")
         execution_locked = True
         with manager.selection:
             if snapshot(db, manager.settings).get(model.stage) == model.id:
@@ -207,5 +212,5 @@ def remove_model(model_id: str, request: Request, db: Session = Depends(get_db))
         raise AppError("MODEL_REMOVE_FAILED", f"Không gỡ được model: {e}", 502) from e
     finally:
         if execution_locked:
-            worker.model_execution.release()
-        manager.operations.release()
+            execution_lock.release()
+        operation_lock.release()

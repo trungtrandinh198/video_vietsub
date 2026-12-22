@@ -1,4 +1,4 @@
-# Thử tải video Douyin
+# Thử tải video Douyin và RedNote
 
 Công cụ thử nghiệm độc lập, chưa tích hợp vào website. Chỉ tải nội dung bạn có quyền sử dụng.
 
@@ -8,16 +8,19 @@ Yêu cầu Python 3.11+ và Google Chrome. Tại thư mục dự án:
 python3 -m venv douyin_downloader/.venv
 douyin_downloader/.venv/bin/pip install -r douyin_downloader/requirements.txt
 douyin_downloader/.venv/bin/python douyin_downloader/download.py "https://www.douyin.com/jingxuan?modal_id=7711172615209110847"
+douyin_downloader/.venv/bin/python douyin_downloader/download.py --auto "http://xhslink.com/o/1U79pZKzmf1"
 ```
 
 Trên Windows, thay `douyin_downloader/.venv/bin/` bằng `douyin_downloader\.venv\Scripts\`.
 
+`--auto` chạy Chrome ẩn và không chờ nhấn Enter. Bỏ tùy chọn này để mở cửa sổ Chrome.
 Chrome mở một phiên mới, không đọc cookie hay hồ sơ Chrome hiện tại. Nếu Douyin yêu cầu đăng nhập,
 hãy tự đăng nhập trong cửa sổ đó. Phát đúng video muốn tải, quay lại terminal và nhấn Enter.
 File được lưu vào `douyin_downloader/downloads/`, không ghi đè file đã có. Phiên đăng nhập sẽ bị
 xóa khi cửa sổ đóng.
 
-Hỗ trợ link video Douyin, link rút gọn `v.douyin.com`, link `rednote.com/discovery/item/ID`
+Hỗ trợ link video Douyin, link rút gọn `v.douyin.com` và `xhslink.com/o/…` (tự chuyển sang HTTPS),
+link `/discovery/item/ID` trên `rednote.com` hoặc `xiaohongshu.com`
 và nội dung chia sẻ có đúng một link. Giới hạn 512 MB. Nếu không xác định được đúng ID video
 hoặc nền tảng chặn truy cập, công cụ sẽ báo lỗi thay vì lưu nhầm. URL và giao diện của các nền tảng
 có thể thay đổi, nên không đảm bảo mọi video đều tải được.

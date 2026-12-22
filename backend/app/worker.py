@@ -1,7 +1,8 @@
-"""Một worker, mỗi lúc một job. Gọi run_once() để chạy đồng bộ (dùng trong test)."""
+"""Xử lý hàng đợi video; run_once() chạy một job đồng bộ."""
 import logging
 import shutil
 import threading
+from _thread import LockType
 from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
@@ -33,10 +34,21 @@ class Worker:
         self.db, self.settings, self.asr, self.translator = db, settings, asr, translator
         self._stop = threading.Event()
         self._wake = threading.Event()
-        self._thread: threading.Thread | None = None
+        self._threads: list[threading.Thread] = []
+        self._claim_lock = threading.Lock()
+        self._claimed: set[str] = set()
+        self._model_locks_lock = threading.Lock()
+        self._model_locks: dict[str, LockType] = {}
         self.model_manager = model_manager or ModelManager(settings)
-        self.model_execution = threading.Lock()
-        self._manual_cloud = threading.Lock()
+
+    def model_lock(self, model_id: str):
+        with self._model_locks_lock:
+            return self._model_locks.setdefault(model_id, threading.Lock())
+
+    def is_idle(self) -> bool:
+        with self._claim_lock, self._model_locks_lock:
+            return (not self._claimed and not any(thread.is_alive() for thread in self._threads)
+                    and not any(lock.locked() for lock in self._model_locks.values()))
 
     def _translator_for(self, models: dict[str, str]) -> Translator:
         model = CATALOG.get(models.get("translate", ""))
@@ -47,21 +59,13 @@ class Worker:
     @contextmanager
     def manual_translator(self, models: dict[str, str], *, instructions: str = "") -> Generator[Translator, None, None]:
         if models.get("translate") in CLOUD_TRANSLATORS:
-            if not self._manual_cloud.acquire(blocking=False):
-                raise AppError("TRANSLATOR_BUSY", "Đang dịch lại qua API. Hãy đợi lượt dịch này hoàn tất.", 409)
-            try:
-                translator = self.model_manager.cloud_translator(models["translate"], instructions=instructions)
-                with translator.client:
-                    yield translator
-            finally:
-                self._manual_cloud.release()
+            translator = self.model_manager.cloud_translator(models["translate"], instructions=instructions)
+            with translator.client:
+                yield translator
             return
-        if not self.model_execution.acquire(blocking=False):
-            raise AppError("TRANSLATOR_BUSY", "Đang xử lý video hoặc chạy thử model. Hãy thử lại sau.", 409)
-        try:
+        model_id = models.get("translate") or f"translate:{self.settings.translate_backend}"
+        with self.model_lock(model_id):
             yield self._translator_for(models)
-        finally:
-            self.model_execution.release()
 
     # ---- vòng đời ----
     def recover(self) -> None:
@@ -73,14 +77,15 @@ class Worker:
 
     def start(self) -> None:
         self.recover()
-        self._thread = threading.Thread(target=self._loop, daemon=True, name="worker")
-        self._thread.start()
+        self._threads = [threading.Thread(target=self._loop, daemon=True, name=f"worker-{i}") for i in range(2)]
+        for thread in self._threads:
+            thread.start()
 
     def stop(self) -> None:
         self._stop.set()
         self._wake.set()
-        if self._thread:
-            self._thread.join(timeout=5)
+        for thread in self._threads:
+            thread.join(timeout=5)
 
     def notify(self) -> None:
         self._wake.set()
@@ -125,17 +130,17 @@ class Worker:
                     setattr(job, k, v)
 
     def _next(self) -> tuple[str, str] | None:
-        with self.db.session() as s:
-            job = s.scalars(
-                select(Job).where(Job.status.in_(["queued", "render_queued"])).order_by(Job.created_at, Job.id).limit(1)
-            ).first()
-            return (job.id, job.status) if job else None
+        with self._claim_lock, self.db.session() as s:
+            query = select(Job).where(Job.status.in_(["queued", "render_queued"]))
+            if self._claimed:
+                query = query.where(Job.id.not_in(self._claimed))
+            job = s.scalars(query.order_by(Job.created_at, Job.id).limit(1)).first()
+            if job:
+                self._claimed.add(job.id)
+                return job.id, job.status
+            return None
 
     def run_once(self) -> bool:
-        with self.model_execution:
-            return self._run_next()
-
-    def _run_next(self) -> bool:
         nxt = self._next()
         if not nxt:
             return False
@@ -150,6 +155,10 @@ class Worker:
         except Exception as e:
             log.exception("job %s lỗi", job_id)
             self._fail(job_id, f"[INTERNAL] {e}")
+        finally:
+            with self._claim_lock:
+                self._claimed.remove(job_id)
+            self._wake.set()
         return True
 
     def _fail(self, job_id: str, msg: str) -> None:
@@ -185,7 +194,8 @@ class Worker:
                 self._set(job_id, status="transcribing", progress=0)
                 selected = CATALOG.get(models.get("asr", ""))
                 asr = WhisperBackend(self.model_manager.whisper_path(selected)) if selected else self.asr
-                steps.do_asr(d, asr)
+                with self.model_lock(selected.id if selected else f"asr:{self.settings.asr_backend}"):
+                    steps.do_asr(d, asr)
         if source != "audio":
             self._set(job_id, status="transcribing", progress=0, error=None, failed_step=None)
             steps.do_ocr(d, allow_empty=source == "compare")
@@ -201,8 +211,16 @@ class Worker:
                 models = translation_models(s, options)
                 glossary = {g.zh: g.vi for g in s.scalars(select(GlossaryRow))}
             self._set(job_id, status="translating", progress=0, options={**options, "models": models})
-            segs = steps.do_translate(d, self._translator_for(models), glossary, lambda p: self._set(job_id, progress=p),
-                                      use_ocr=source == "ocr", joint=mode == "joint")
+            model_id = models.get("translate") or f"translate:{self.settings.translate_backend}"
+            if model_id in CLOUD_TRANSLATORS:
+                segs = steps.do_translate(d, self._translator_for(models), glossary,
+                                          lambda p: self._set(job_id, progress=p),
+                                          use_ocr=source == "ocr", joint=mode == "joint")
+            else:
+                with self.model_lock(model_id):
+                    segs = steps.do_translate(d, self._translator_for(models), glossary,
+                                              lambda p: self._set(job_id, progress=p),
+                                              use_ocr=source == "ocr", joint=mode == "joint")
         with self.db.session() as s:
             s.query(SegmentRow).filter_by(job_id=job_id).delete()
             s.add_all(SegmentRow(job_id=job_id, idx=x.idx, start_ms=x.start_ms, end_ms=x.end_ms, zh=x.zh, vi=x.vi)
@@ -231,7 +249,8 @@ class Worker:
                 self._set(job_id, status="transcribing", progress=0)
                 selected = CATALOG.get(pending["models"].get("asr", ""))
                 asr = WhisperBackend(self.model_manager.whisper_path(selected)) if selected else self.asr
-                steps.do_asr(work, asr)
+                with self.model_lock(selected.id if selected else f"asr:{self.settings.asr_backend}"):
+                    steps.do_asr(work, asr)
         if source != "audio":
             self._set(job_id, status="transcribing", progress=0, error=None, failed_step=None)
             steps.do_ocr(work, allow_empty=source == "compare")
@@ -272,11 +291,17 @@ class Worker:
 
         if options.get("render_mode") == "dub":
             use_cloud = options.get("models", {}).get("tts") == vieneu_cloud.MODEL_ID
-            dub.render_dub(steps.find_input(d), segs, options["dub_voice"], progress, speeds,
-                           options.get("dub_background", dub.DEFAULT_BACKGROUND),
-                           options.get("dub_background_volume", dub.DEFAULT_BACKGROUND_VOLUME),
-                           options=options, settings=self.settings,
-                           fast=fast, cloud=self.model_manager.cloud if use_cloud else None)
+            def render_dub() -> None:
+                dub.render_dub(steps.find_input(d), segs, options["dub_voice"], progress, speeds,
+                               options.get("dub_background", dub.DEFAULT_BACKGROUND),
+                               options.get("dub_background_volume", dub.DEFAULT_BACKGROUND_VOLUME),
+                               options=options, settings=self.settings,
+                               fast=fast, cloud=self.model_manager.cloud if use_cloud else None)
+            if use_cloud:
+                render_dub()
+            else:
+                with self.model_lock(options.get("models", {}).get("tts") or "vieneu-turbo"):
+                    render_dub()
         else:
             steps.do_render(d, segs, options, self.settings, progress, fast=fast)
         if "render_layers" in options:
