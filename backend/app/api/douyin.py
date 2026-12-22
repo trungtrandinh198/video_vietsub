@@ -1,5 +1,4 @@
 import logging
-import re
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, Request, UploadFile
@@ -7,6 +6,7 @@ from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from ..douyin_download import VIDEO_NAME
 from ..errors import AppError
 from ..schemas import JobOut
 from .deps import get_db
@@ -18,9 +18,6 @@ log = logging.getLogger(__name__)
 
 class DownloadInput(BaseModel):
     url: str = Field(min_length=1, max_length=8192)
-
-
-VIDEO_NAME = r"(?:[0-9]+|rednote_[0-9a-f]{24})"
 
 
 @router.get("/status")
@@ -40,7 +37,7 @@ def list_downloads(request: Request):
         return []
     result = []
     for path in directory.glob("*.mp4"):
-        if not re.fullmatch(VIDEO_NAME, path.stem) or path.is_symlink() or not path.is_file():
+        if not VIDEO_NAME.fullmatch(path.stem) or path.is_symlink() or not path.is_file():
             continue
         try:
             stat = path.stat()
@@ -56,7 +53,7 @@ def list_downloads(request: Request):
 
 
 def _video_path(video_id: str, request: Request):
-    if not re.fullmatch(VIDEO_NAME, video_id):
+    if not VIDEO_NAME.fullmatch(video_id):
         raise AppError("NOT_FOUND", "Không tìm thấy video.", 404)
     path = request.app.state.douyin.directory / f"{video_id}.mp4"
     if path.is_symlink() or not path.is_file():

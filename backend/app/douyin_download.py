@@ -11,7 +11,8 @@ from typing import Literal, NotRequired, TypedDict
 from .errors import AppError
 
 log = logging.getLogger(__name__)
-SCRIPT = Path(__file__).resolve().parents[2] / "douyin_downloader" / "download.py"
+SCRIPT = Path(__file__).resolve().parents[2] / "video_downloader" / "download.py"
+VIDEO_NAME = re.compile(r"(?:(?:tiktok_|facebook_)?[0-9]+|rednote_[0-9a-f]{24})")
 Status = Literal["idle", "starting", "waiting", "downloading", "completed", "failed"]
 ACTIVE = {"starting", "waiting", "downloading"}
 
@@ -108,7 +109,7 @@ class DouyinDownloads:
             if code == 0:
                 path = self.directory / f"{video_id}.mp4"
                 if task_id is not None and (
-                    not re.fullmatch(r"(?:[0-9]+|rednote_[0-9a-f]{24})", video_id)
+                    not VIDEO_NAME.fullmatch(video_id)
                     or path.is_symlink() or not path.is_file()
                 ):
                     result["message"] = "Không xác định được video đã tải."

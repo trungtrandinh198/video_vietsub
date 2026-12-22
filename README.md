@@ -108,7 +108,9 @@ Vào **Quản lý video** để tìm theo tên, lọc trạng thái, mở trình
 
 Nhật ký hoạt động được lưu trong MySQL: tải lên, các bước nhận dạng/dịch, chọn nguồn, lưu chỉnh sửa, thay đổi tùy chọn, xuất MP4 phụ đề/lồng tiếng, lỗi và thử lại. Video cũ vẫn xem được dữ liệu hiện có; các thao tác trước lúc cập nhật không có nhật ký để khôi phục. Nhật ký không lưu các phiên bản phụ đề cũ. Xóa video sẽ xóa cả nhật ký và các tệp của video đó.
 
-## Tải video Douyin / RedNote
+## Tải video Douyin, RedNote, TikTok và Facebook Reels
+
+Danh sách **Video đã tải** hiển thị cả video TikTok (`tiktok_ID.mp4`) và Facebook Reels (`facebook_ID.mp4`) trong `DATA_DIR/douyin_downloads`.
 
 Vào **Douyin / RedNote**, dán link hoặc toàn bộ nội dung chia sẻ có một link rồi bấm **Tải video**. Hỗ trợ link Douyin dạng `/video/ID`, `/jingxuan?modal_id=ID`, link rút gọn `v.douyin.com` và link RedNote dạng `/discovery/item/ID`. Google Chrome phải được cài trên máy chạy backend. Máy chủ tự chạy Chrome ở chế độ nền, kể cả khi bạn truy cập web từ điện thoại.
 

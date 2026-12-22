@@ -137,6 +137,34 @@ def resolve_link(text: str) -> tuple[str, str, str]:
     raise DownloadError("Chỉ hỗ trợ link Douyin, RedNote, TikTok hoặc Facebook Reels.")
 
 
+def capture_tiktok_playback(page, expected_id: str) -> None:
+    # TikTok may serve the player once but reject a second fetch of the same MP4.
+    page.add_init_script(
+        """(({expectedId, maxBytes}) => {
+          if (window !== window.top || !['www.tiktok.com', 'tiktok.com'].includes(location.hostname)) return;
+          const original = window.fetch;
+          window.fetch = async function(...args) {
+            const response = await original.apply(this, args);
+            if (window.__tiktokPlayback || response.status !== 200
+                || !response.headers.get('content-type')?.startsWith('video/mp4')) return response;
+            const size = Number(response.headers.get('content-length'));
+            if (!(size > 0 && size <= maxBytes)) return response;
+            const data = document.getElementById('__UNIVERSAL_DATA_FOR_REHYDRATION__');
+            if (!data) return response;
+            let item;
+            try {
+              item = JSON.parse(data.textContent).__DEFAULT_SCOPE__?.['webapp.video-detail']?.itemInfo?.itemStruct;
+            } catch { return response; }
+            if (item?.id === expectedId && (item.video?.playAddr === response.url
+                || item.video?.bitrateInfo?.some(s => s.PlayAddr?.UrlList?.includes(response.url)))) {
+              window.__tiktokPlayback = response.clone();
+            }
+            return response;
+          };
+        })""" + f"({{expectedId: '{expected_id}', maxBytes: {MAX_BYTES}}})"
+    )
+
+
 def save_video(page, expected_id: str, output: Path, platform: str = "douyin") -> int:
     page_id = ID_PARSERS[platform](page.url)
     if page_id != expected_id:
@@ -236,7 +264,10 @@ def save_video(page, expected_id: str, output: Path, platform: str = "douyin") -
           const controller = new AbortController();
           setTimeout(() => controller.abort(), 600000);
           let response;
+          const playback = platform === 'tiktok' && window.__tiktokPlayback;
+          if (playback && sources.includes(playback.url)) response = playback;
           for (const source of sources) {
+            if (response) break;
             try {
               const candidate = await fetch(source, {signal: controller.signal});
               if (candidate.status === 200 && candidate.body) {
@@ -333,6 +364,8 @@ def main() -> int:
             browser = playwright.chromium.launch(channel="chrome", headless=args.auto)
             page = browser.new_page()
             try:
+                if platform == "tiktok":
+                    capture_tiktok_playback(page, expected_id)
                 page.goto(url, wait_until="domcontentloaded", timeout=60000)
                 print("Chrome đã mở. Đang tìm video.")
                 parts = urlsplit(page.url)
@@ -352,8 +385,7 @@ def main() -> int:
                           .some(s => s.textContent.includes(expectedId) && s.textContent.includes('browser_native_'));
                       }
                       if (platform === 'tiktok') {
-                        return document.getElementById('__UNIVERSAL_DATA_FOR_REHYDRATION__')?.textContent
-                          && [...document.querySelectorAll('video')].some(v => v.readyState >= 2);
+                        return !!document.getElementById('__UNIVERSAL_DATA_FOR_REHYDRATION__')?.textContent;
                       }
                       if (platform === 'rednote') {
                         const note = window.__INITIAL_STATE__?.note?.noteDetailMap?.[expectedId]?.note;
@@ -384,6 +416,11 @@ def main() -> int:
                     arg={"expectedId": expected_id, "platform": platform},
                     timeout=60000,
                 )
+                if platform == "tiktok":
+                    try:
+                        page.wait_for_function("() => !!window.__tiktokPlayback", timeout=10000)
+                    except PlaywrightTimeoutError:
+                        print("Chưa nhận được luồng phát TikTok, đang thử các nguồn trực tiếp.")
                 print("Đang tải video...")
                 size = save_video(page, expected_id, output, platform)
                 print(f"Đã lưu: {output} ({size:,} byte)")

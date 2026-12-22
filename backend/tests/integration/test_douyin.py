@@ -93,7 +93,9 @@ def test_douyin_download_failure_is_visible(data_dir, monkeypatch):
         assert client.get("/api/douyin/downloads").json() == []
 
 
-@pytest.mark.parametrize("video_id", ["123", "rednote_6aef35b5000000000602fb76"])
+@pytest.mark.parametrize("video_id", [
+    "123", "rednote_6aef35b5000000000602fb76", "tiktok_7705835423964138770", "facebook_1164599729758425",
+])
 def test_import_download_creates_job_and_keeps_original(data_dir, media, video_id):
     app = create_app(Settings(), start_worker=False)
     directory = app.state.douyin.directory
@@ -104,6 +106,8 @@ def test_import_download_creates_job_and_keeps_original(data_dir, media, video_i
         assert client.post(f"/api/douyin/downloads/{video_id}/import").status_code == 401
         assert client.delete(f"/api/douyin/downloads/{video_id}").status_code == 401
         login(client)
+        assert [item["id"] for item in client.get("/api/douyin/downloads").json()] == [video_id]
+        assert client.get(f"/api/douyin/downloads/{video_id}").content == original.read_bytes()
         response = client.post(f"/api/douyin/downloads/{video_id}/import")
         assert response.status_code == 201
         job = response.json()

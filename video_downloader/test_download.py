@@ -5,7 +5,7 @@ from contextlib import redirect_stderr
 from pathlib import Path
 from unittest.mock import patch
 
-from download import DownloadError, main, rednote_id, resolve_link, save_video, video_id
+from download import DownloadError, capture_tiktok_playback, main, rednote_id, resolve_link, save_video, video_id
 from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import sync_playwright
 
@@ -68,6 +68,34 @@ class DownloadTests(unittest.TestCase):
             response.getheader.return_value = target.replace("tiktok.com", "tiktok.com.example.org")
             with self.assertRaises(DownloadError):
                 resolve_link("https://vm.tiktok.com/abc/")
+
+    def test_tiktok_reuses_only_the_matching_playback_response(self):
+        html = """
+          <script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">
+            {"__DEFAULT_SCOPE__":{"webapp.video-detail":{"itemInfo":{"itemStruct":{
+              "id":"123","video":{"bitrateInfo":[{"PlayAddr":{"UrlList":["https://www.tiktok.com/movie"]}}]}
+            }}}}}
+          </script>
+        """
+        data = b"\x00\x00\x00\x0cftyp\x00\x00\x00\x01"
+        with tempfile.TemporaryDirectory() as directory, sync_playwright() as playwright:
+            browser = playwright.chromium.launch(channel="chrome", headless=True)
+            try:
+                page = browser.new_page()
+                capture_tiktok_playback(page, "123")
+                page.route("**/video/123", lambda route: route.fulfill(body=html, content_type="text/html"))
+                page.route("**/intro", lambda route: route.fulfill(body=data[:-1] + b"2", content_type="video/mp4"))
+                page.route("**/movie", lambda route: route.fulfill(status=403))
+                page.route("**/movie", lambda route: route.fulfill(body=data, content_type="video/mp4"), times=1)
+                page.goto("https://www.tiktok.com/@user/video/123")
+                page.evaluate("""async () => {
+                  for (const path of ['/intro', '/movie']) await (await fetch(path)).arrayBuffer();
+                }""")
+                output = Path(directory) / "movie.mp4"
+                save_video(page, "123", output, "tiktok")
+                self.assertEqual(output.read_bytes(), data)
+            finally:
+                browser.close()
 
     def test_tiktok_uses_stream_from_matching_post(self):
         html = """
