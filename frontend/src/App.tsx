@@ -85,7 +85,7 @@ export default function App() {
           <div className="hidden min-w-0 flex-1 items-center gap-1 md:flex">
             <NavLink to="/" end className={link}><Icon name="upload" className="h-4 w-4" />Tải lên</NavLink>
             <NavLink to="/jobs" className={link}><Icon name="library" className="h-4 w-4" />Quản lý video</NavLink>
-            <NavLink to="/douyin" className={link}><Icon name="download" className="h-4 w-4" />Douyin / RedNote</NavLink>
+            <NavLink to="/douyin" className={link}><Icon name="download" className="h-4 w-4" />Download Video</NavLink>
             <NavLink to="/settings/models" className={link}><Icon name="settings" className="h-4 w-4" />Cài đặt</NavLink>
           </div>
           <span className="hidden items-center gap-2 text-xs text-slate-400 xl:flex">
@@ -110,7 +110,7 @@ export default function App() {
             <div className="grid grid-cols-2 gap-2">
               <NavLink onClick={() => setMobileMenuOpen(false)} to="/" end className={({ isActive }) => `mobile-nav-link ${isActive ? "mobile-nav-link-active" : ""}`}><Icon name="upload" className="h-5 w-5" />Tải lên</NavLink>
               <NavLink onClick={() => setMobileMenuOpen(false)} to="/jobs" className={({ isActive }) => `mobile-nav-link ${isActive ? "mobile-nav-link-active" : ""}`}><Icon name="library" className="h-5 w-5" />Quản lý video</NavLink>
-              <NavLink onClick={() => setMobileMenuOpen(false)} to="/douyin" className={({ isActive }) => `mobile-nav-link ${isActive ? "mobile-nav-link-active" : ""}`}><Icon name="download" className="h-5 w-5" />Douyin / RedNote</NavLink>
+              <NavLink onClick={() => setMobileMenuOpen(false)} to="/douyin" className={({ isActive }) => `mobile-nav-link ${isActive ? "mobile-nav-link-active" : ""}`}><Icon name="download" className="h-5 w-5" />Download Video</NavLink>
               <NavLink onClick={() => setMobileMenuOpen(false)} to="/settings/models" className={({ isActive }) => `mobile-nav-link ${isActive ? "mobile-nav-link-active" : ""}`}><Icon name="settings" className="h-5 w-5" />Cài đặt</NavLink>
             </div>
             <div className="mt-3 flex items-center justify-between border-t border-slate-700 pt-3">

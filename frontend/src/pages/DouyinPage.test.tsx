@@ -18,11 +18,33 @@ test("hiển thị danh sách và gửi nguyên nội dung chia sẻ", async () 
   expect(await screen.findByText("123.mp4")).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Tải về máy" })).toHaveAttribute("href", "/api/douyin/downloads/123");
   const share = "Xem video https://v.douyin.com/abc/ thêm nội dung";
-  await userEvent.type(screen.getByLabelText("Link hoặc nội dung chia sẻ video"), share);
+  await userEvent.type(screen.getByRole("textbox", { name: /Link hoặc nội dung chia sẻ video/ }), share);
   await userEvent.click(screen.getByRole("button", { name: "Tải video" }));
   await waitFor(() => expect(start).toHaveBeenCalledWith(share));
   expect(await screen.findByText("Chrome đã mở.")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Tải video" })).toBeDisabled();
+});
+
+test("hiển thị từng link trong hàng đợi khi quay lại trang", async () => {
+  vi.spyOn(api, "douyinStatus").mockResolvedValue({
+    status: "downloading", message: "Đang tải video...",
+    capacity: { cpu_percent: 72, available_gb: 3.2, limit: 2 }, items: [
+      { link: "https://vt.tiktok.com/a/", status: "failed", message: "Video riêng tư" },
+      { link: "https://vt.tiktok.com/b/", status: "downloading", message: "Đang tải video..." },
+      { link: "https://vt.tiktok.com/c/", status: "queued", message: "Đang chờ" },
+    ],
+  });
+  vi.spyOn(api, "douyinVideos").mockResolvedValue([]);
+  render(<MemoryRouter><DouyinPage /></MemoryRouter>);
+  expect(await screen.findByText("Đã xử lý 1/3")).toBeInTheDocument();
+  expect(screen.getByText("Đang chạy: 1")).toBeInTheDocument();
+  expect(screen.getByText("Giới hạn tự động: 2")).toBeInTheDocument();
+  expect(screen.getByText("RAM khả dụng: 3.2 GB")).toBeInTheDocument();
+  const rows = screen.getAllByRole("listitem");
+  expect(rows[0]).toHaveTextContent("Lỗi: Video riêng tư");
+  expect(rows[1]).toHaveTextContent("https://vt.tiktok.com/b/");
+  expect(rows[1]).toHaveTextContent("Đang tải video...");
+  expect(rows[2]).toHaveTextContent("Đang chờ");
 });
 
 test("hiển thị lỗi khi không bắt đầu tải được", async () => {
@@ -31,7 +53,7 @@ test("hiển thị lỗi khi không bắt đầu tải được", async () => {
   vi.spyOn(api, "startDouyinDownload").mockRejectedValue(new Error("Đang có video được tải."));
   render(<MemoryRouter><DouyinPage /></MemoryRouter>);
   await screen.findByText("Chưa có video nào.");
-  await userEvent.type(screen.getByLabelText("Link hoặc nội dung chia sẻ video"), "https://www.rednote.com/discovery/item/6aef35b5000000000602fb76");
+  await userEvent.type(screen.getByRole("textbox", { name: /Link hoặc nội dung chia sẻ video/ }), "https://www.rednote.com/discovery/item/6aef35b5000000000602fb76");
   await userEvent.click(screen.getByRole("button", { name: "Tải video" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Đang có video được tải.");
 });

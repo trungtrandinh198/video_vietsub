@@ -1,11 +1,13 @@
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
 
 from app.config import Settings
+from app.douyin_download import DouyinDownloads, measure_capacity
 from app.main import create_app
 from tests.auth_helpers import login
 
@@ -89,8 +91,111 @@ def test_douyin_download_failure_is_visible(data_dir, monkeypatch):
             if status["status"] == "failed":
                 break
             time.sleep(0.01)
-        assert status == {"status": "failed", "message": "Link video không hợp lệ."}
+        assert status["status"] == "failed" and status["message"] == "Link video không hợp lệ."
         assert client.get("/api/douyin/downloads").json() == []
+
+
+def test_download_queue_runs_in_order_and_continues_after_error(data_dir, monkeypatch):
+    monkeypatch.setattr("app.douyin_download.psutil.cpu_percent", lambda interval: 95)
+    first = "https://vt.tiktok.com/abc/?share=1"
+    second = "https://www.facebook.com/reel/123/"
+    started, release = threading.Event(), threading.Event()
+    calls = []
+
+    class Process:
+        def __init__(self, args, **kwargs):
+            self.link = args[-1]
+            calls.append(self.link)
+            self.stdout = iter(["Lỗi: Không tìm thấy video."] if self.link == first else ["VIDEO_ID:facebook_123"])
+
+        def wait(self):
+            if self.link == first:
+                started.set()
+                assert release.wait(5)
+                return 1
+            return 0
+
+    monkeypatch.setattr("app.douyin_download.subprocess.Popen", Process)
+    with TestClient(create_app(Settings(), start_worker=False)) as client:
+        login(client)
+        url = "/api/douyin/downloads"
+        response = client.post(url, json={"url": f"Xem {first}\n{first}\n{second}"})
+        assert response.status_code == 202
+        assert started.wait(5)
+        try:
+            state = client.get("/api/douyin/status").json()
+            assert [row["status"] for row in state["items"]] == ["starting", "queued"]
+            assert state["items"][0]["link"] == first.split("?")[0]
+            assert calls == [first]
+            assert client.post(url, json={"url": second}).status_code == 409
+        finally:
+            release.set()
+        for _ in range(100):
+            state = client.get("/api/douyin/status").json()
+            if state["status"] == "failed":
+                break
+            time.sleep(0.01)
+        assert calls == [first, second]
+        assert [row["status"] for row in state["items"]] == ["failed", "completed"]
+        assert state["items"][0]["message"] == "Không tìm thấy video."
+        assert "1/2" in state["message"]
+
+
+@pytest.mark.parametrize(("ram", "cpu", "limit"), [
+    (1.9, 10, 1), (8, 85, 1), (2, 84, 2), (4, 69, 3), (6, 59, 4), (8, 49, 5), (8, 50, 4),
+])
+def test_capacity_uses_both_cpu_and_available_memory(monkeypatch, ram, cpu, limit):
+    monkeypatch.setattr("app.douyin_download.psutil.cpu_percent", lambda interval: cpu)
+    monkeypatch.setattr("app.douyin_download.psutil.virtual_memory", lambda: SimpleNamespace(available=ram * 1024**3))
+    assert measure_capacity()["limit"] == limit
+
+
+def test_parallel_queue_adjusts_without_interrupting_running_downloads(data_dir, monkeypatch):
+    manager = DouyinDownloads(data_dir)
+    cpu = 90
+    started = [threading.Event() for _ in range(3)]
+    release = [threading.Event() for _ in range(3)]
+
+    class Process:
+        def __init__(self, args, **kwargs):
+            self.index = int(args[-1].split("/")[-1])
+            self.stdout = iter(["Đang tải video..." if self.index == 0 else "Chrome đã mở."])
+
+        def wait(self):
+            started[self.index].set()
+            assert release[self.index].wait(5)
+            return 0
+
+    monkeypatch.setattr("app.douyin_download.subprocess.Popen", Process)
+    monkeypatch.setattr("app.douyin_download.SAMPLE_SECONDS", 0.02)
+    monkeypatch.setattr("app.douyin_download.psutil.cpu_percent", lambda interval: cpu)
+    monkeypatch.setattr("app.douyin_download.psutil.virtual_memory", lambda: SimpleNamespace(available=8 * 1024**3))
+    manager.start("\n".join(f"https://www.douyin.com/video/{i}" for i in range(3)))
+    try:
+        assert started[0].wait(2)
+        assert manager.status()["capacity"]["limit"] == 1
+        cpu = 75
+        assert started[1].wait(2)
+        assert [item["status"] for item in manager.status()["items"]] == ["downloading", "waiting", "queued"]
+        cpu = 95
+        for _ in range(100):
+            if manager.status()["capacity"]["limit"] == 1:
+                break
+            time.sleep(0.01)
+        assert manager.status()["capacity"]["limit"] == 1
+        release[1].set()
+        assert not started[2].wait(0.15)
+        assert [item["status"] for item in manager.status()["items"]] == ["downloading", "completed", "queued"]
+        release[0].set()
+        assert started[2].wait(2)
+    finally:
+        for event in release:
+            event.set()
+    for _ in range(100):
+        if manager.status()["status"] == "completed":
+            break
+        time.sleep(0.01)
+    assert manager.status()["status"] == "completed"
 
 
 @pytest.mark.parametrize("video_id", [
@@ -103,11 +208,16 @@ def test_import_download_creates_job_and_keeps_original(data_dir, media, video_i
     original = directory / f"{video_id}.mp4"
     original.write_bytes(media["sample"].read_bytes())
     with TestClient(app) as client:
+        thumbnail = f"/api/douyin/downloads/{video_id}/thumbnail"
+        assert client.get(thumbnail).status_code == 401
         assert client.post(f"/api/douyin/downloads/{video_id}/import").status_code == 401
         assert client.delete(f"/api/douyin/downloads/{video_id}").status_code == 401
         login(client)
         assert [item["id"] for item in client.get("/api/douyin/downloads").json()] == [video_id]
         assert client.get(f"/api/douyin/downloads/{video_id}").content == original.read_bytes()
+        preview = client.get(thumbnail)
+        assert preview.headers["content-type"] == "image/jpeg"
+        assert preview.content.startswith(b"\xff\xd8") and preview.content.endswith(b"\xff\xd9")
         response = client.post(f"/api/douyin/downloads/{video_id}/import")
         assert response.status_code == 201
         job = response.json()
@@ -119,6 +229,7 @@ def test_import_download_creates_job_and_keeps_original(data_dir, media, video_i
         assert [item["id"] for item in client.get("/api/jobs").json()] == [job["id"]]
         assert client.delete(f"/api/douyin/downloads/{video_id}").status_code == 204
         assert not original.exists()
+        assert client.get(thumbnail).status_code == 404
         assert (data_dir / job["id"] / "input.mp4").read_bytes() == media["sample"].read_bytes()
         assert client.get("/api/douyin/downloads").json() == []
         assert client.get(f"/api/jobs/{job['id']}").status_code == 200

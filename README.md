@@ -108,11 +108,15 @@ Vào **Quản lý video** để tìm theo tên, lọc trạng thái, mở trình
 
 Nhật ký hoạt động được lưu trong MySQL: tải lên, các bước nhận dạng/dịch, chọn nguồn, lưu chỉnh sửa, thay đổi tùy chọn, xuất MP4 phụ đề/lồng tiếng, lỗi và thử lại. Video cũ vẫn xem được dữ liệu hiện có; các thao tác trước lúc cập nhật không có nhật ký để khôi phục. Nhật ký không lưu các phiên bản phụ đề cũ. Xóa video sẽ xóa cả nhật ký và các tệp của video đó.
 
-## Tải video Douyin, RedNote, TikTok và Facebook Reels
+## Download Video
 
-Danh sách **Video đã tải** hiển thị cả video TikTok (`tiktok_ID.mp4`) và Facebook Reels (`facebook_ID.mp4`) trong `DATA_DIR/douyin_downloads`.
+Danh sách **Video đã tải** hiển thị ảnh thu nhỏ từ khung hình đầu tiên của mỗi video trong `DATA_DIR/douyin_downloads`. Máy chủ dùng FFmpeg để tạo ảnh khi cần, kể cả với video đã tải trước đó.
 
-Vào **Douyin / RedNote**, dán link hoặc toàn bộ nội dung chia sẻ có một link rồi bấm **Tải video**. Hỗ trợ link Douyin dạng `/video/ID`, `/jingxuan?modal_id=ID`, link rút gọn `v.douyin.com` và link RedNote dạng `/discovery/item/ID`. Google Chrome phải được cài trên máy chạy backend. Máy chủ tự chạy Chrome ở chế độ nền, kể cả khi bạn truy cập web từ điện thoại.
+Vào **Download Video**, dán một hoặc nhiều link từ Douyin, RedNote, TikTok hoặc Facebook Reels (mỗi link một dòng) rồi bấm **Tải video**. Có thể dán cả nội dung chia sẻ. Máy chủ bỏ qua link trùng trong cùng lần gửi. Nếu một link lỗi, các link tiếp theo vẫn được xử lý.
+
+Khi tải nhiều link, máy chủ kiểm tra CPU và RAM khả dụng khoảng 3 giây một lần và khi có video kết thúc. Giới hạn mặc định là 1, tăng lên 2, 3, 4 hoặc 5 video đồng thời nếu RAM khả dụng đạt lần lượt 2, 4, 6 hoặc 8 GB và CPU dưới 85%, 70%, 60% hoặc 50% tương ứng. Khi giới hạn giảm, video đang chạy không bị ngắt. Nếu không đo được tài nguyên, máy chủ ghi lỗi và tải lần lượt.
+
+Hàng đợi dưới ô nhập hiển thị trạng thái từng link. Bạn có thể rời trang và quay lại khi máy chủ vẫn chạy. Khởi động lại backend sẽ xóa hàng đợi trong bộ nhớ nhưng không xóa video đã tải. Google Chrome phải được cài trên máy chạy backend.
 
 Trình tải dùng phiên Chrome tạm, không sử dụng hồ sơ đăng nhập. Video mà nền tảng không cho truy cập ẩn danh có thể không tải được. Hồ sơ RedNote cũ trong `DATA_DIR/rednote_chrome`, nếu đã tạo, không còn được sử dụng hoặc tự động xóa; thư mục này có thể chứa thông tin đăng nhập và cần được bảo vệ.
 
@@ -120,7 +124,7 @@ Trong danh sách **Video đã tải**, bấm **Chuyển sang dịch** để tạ
 
 Bấm **Xóa** trong danh sách và xác nhận để xóa file đã tải khỏi máy chủ. Những công việc dịch đã tạo từ video vẫn được giữ lại.
 
-Để dùng trên điện thoại cùng mạng, truy cập `http://<IP-LAN-của-máy-chạy-backend>:8000`, đăng nhập rồi chọn **Douyin / RedNote**. Máy chủ cần cho phép kết nối tới cổng ứng dụng trong tường lửa.
+Để dùng trên điện thoại cùng mạng, truy cập `http://<IP-LAN-của-máy-chạy-backend>:8000`, đăng nhập rồi chọn **Download Video**. Máy chủ cần cho phép kết nối tới cổng ứng dụng trong tường lửa.
 
 Video hoàn tất được lưu vào `DATA_DIR/douyin_downloads` và hiện trong danh sách riêng, có thể tải về máy. Danh sách không tự tạo công việc phụ đề. Chỉ tải nội dung bạn có quyền sử dụng; bài đăng ảnh và file trên 512 MB chưa được hỗ trợ. Các nền tảng có thể thay đổi hoặc từ chối yêu cầu.
 

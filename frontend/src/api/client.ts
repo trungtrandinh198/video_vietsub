@@ -108,6 +108,8 @@ export type AuthUser = { username: string };
 export type DouyinStatus = {
   status: "idle" | "starting" | "waiting" | "downloading" | "completed" | "failed";
   message: string;
+  items?: { link: string; status: DouyinStatus["status"] | "queued"; message: string }[];
+  capacity?: { cpu_percent: number; available_gb: number; limit: number };
 };
 export type DouyinVideo = { id: string; filename: string; size_bytes: number; created_at: string };
 
