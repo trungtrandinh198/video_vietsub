@@ -3,6 +3,7 @@ import json
 import shutil
 import time
 import wave
+from _thread import LockType
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
@@ -105,14 +106,34 @@ class ModelManager:
         self.settings = settings
         self.cloud = vieneu_cloud.VieNeuCloud(settings.vieneu_key)
         self.root = settings.data_dir / "models"
-        self.operations = Lock()
         self.selection = Lock()
-        self.progress: dict | None = None
+        self._progress_lock = Lock()
+        self._progress: dict[str, dict] = {}
+        self._operations_lock = Lock()
+        self._operations: dict[str, LockType] = {}
         self._translators: dict[str, TranslationBackend] = {}
+        self._translators_lock = Lock()
+
+    def operation_lock(self, model_id: str) -> LockType:
+        with self._operations_lock:
+            return self._operations.setdefault(model_id, Lock())
+
+    def has_operations(self) -> bool:
+        with self._operations_lock:
+            return any(lock.locked() for lock in self._operations.values())
+
+    def progress_list(self) -> list[dict]:
+        with self._progress_lock:
+            return [progress.copy() for progress in self._progress.values()]
+
+    def clear_progress(self, model_id: str) -> None:
+        with self._progress_lock:
+            self._progress.pop(model_id, None)
 
     def close(self) -> None:
-        for translator in self._translators.values():
-            translator.client.close()
+        with self._translators_lock:
+            for translator in self._translators.values():
+                translator.client.close()
 
     def get(self, value: str) -> Model:
         # A link only identifies an approved catalog entry; the app never makes requests to that URL.
@@ -140,14 +161,15 @@ class ModelManager:
         raise AppError("MODEL_NOT_SUPPORTED", "Nguồn dịch API không hợp lệ.", 422)
 
     def translator(self, model: Model) -> TranslationBackend:
-        if model.id in CLOUD_TRANSLATORS and model.id not in self._translators:
-            self._translators[model.id] = self.cloud_translator(model.id)
-        if model.id not in self._translators:
-            url = self.ollama_url()
-            client = httpx.Client(timeout=120, trust_env=False)
-            adapter = TranslateGemmaTranslator if model.id.startswith("gemma-") else OllamaTranslator
-            self._translators[model.id] = adapter(url, model=model.tag, client=client)
-        return self._translators[model.id]
+        with self._translators_lock:
+            if model.id in CLOUD_TRANSLATORS and model.id not in self._translators:
+                self._translators[model.id] = self.cloud_translator(model.id)
+            if model.id not in self._translators:
+                url = self.ollama_url()
+                client = httpx.Client(timeout=120, trust_env=False)
+                adapter = TranslateGemmaTranslator if model.id.startswith("gemma-") else OllamaTranslator
+                self._translators[model.id] = adapter(url, model=model.tag, client=client)
+            return self._translators[model.id]
 
     def ollama_url(self) -> str:
         url = urlsplit(self.settings.llm_base_url)
@@ -199,7 +221,8 @@ class ModelManager:
         return ollama_error if model.stage == "translate" else None
 
     def update_progress(self, model: Model, message: str, done: int | None = None, total: int | None = None) -> None:
-        self.progress = {"id": model.id, "message": message, "done": done, "total": total}
+        with self._progress_lock:
+            self._progress[model.id] = {"id": model.id, "message": message, "done": done, "total": total}
 
     def install(self, model: Model) -> None:
         if model.stage == "asr":

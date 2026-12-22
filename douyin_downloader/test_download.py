@@ -11,6 +11,22 @@ from playwright.sync_api import sync_playwright
 
 
 class DownloadTests(unittest.TestCase):
+    def test_rednote_short_link_preserves_share_query_and_checks_destination(self):
+        note_id = "6b1e257b0000000015026121"
+        link = "http://xhslink.com/o/1U79pZKzmf1"
+        target = f"https://www.xiaohongshu.com/discovery/item/{note_id}?a=1&b=2"
+        with patch("download.http.client.HTTPSConnection") as factory:
+            response = factory.return_value.getresponse.return_value
+            response.status = 302
+            response.getheader.return_value = target
+            self.assertEqual(resolve_link(f"Xem {link} nhé"), ("rednote", note_id, target))
+            factory.assert_called_once_with("xhslink.com", timeout=15)
+            response.getheader.return_value = target.replace("xiaohongshu.com", "xiaohongshu.com.example.org")
+            with self.assertRaises(DownloadError):
+                resolve_link(link)
+            with self.assertRaises(DownloadError):
+                resolve_link("https://xhslink.com/o/abc/extra")
+
     def test_rednote_uses_temporary_browser_session(self):
         rednote = "https://www.rednote.com/discovery/item/6aef35b5000000000602fb76"
         with tempfile.TemporaryDirectory() as directory, patch("download.sync_playwright") as playwright, \

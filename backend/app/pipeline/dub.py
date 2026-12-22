@@ -34,6 +34,12 @@ DUB_VOICES = {
     "Ngọc Trân": "Nữ miền Trung · tự nhiên",
     "Thái Sơn": "Nam miền Nam · kể chuyện",
     "Thục Đoan": "Nữ miền Nam · kể chuyện",
+    "Adam": "Miền Nam · VieNeu v3",
+    "Minh Triết": "Miền Nam · VieNeu v3",
+    "Mỹ Duyên": "Miền Nam · VieNeu v3",
+    "Đức Trí": "Miền Nam · VieNeu v3",
+    "Kim Thanh": "Miền Nam · VieNeu v3",
+    "Thùy Dung": "Miền Nam · VieNeu v3",
 }
 DEFAULT_VOICE = "Thiện Minh"
 RATE = 48_000

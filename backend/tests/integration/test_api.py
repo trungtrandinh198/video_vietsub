@@ -353,14 +353,16 @@ def test_dub_voice_retry_and_separate_downloads(ctx, media, monkeypatch):
                 clip.writeframes(b"\x10\x20" * (dub.RATE * (5 if line.vi.startswith("Dài") else 1) // 5))
 
     monkeypatch.setattr(dub, "synthesize", synthesize)
-    assert "Ngọc Trân" in c.get(url).json()["dub_voices"]
+    voices = c.get(url).json()["dub_voices"]
+    assert {"Adam", "Thái Sơn", "Thục Đoan", "Minh Triết", "Mỹ Duyên", "Đức Trí", "Kim Thanh",
+            "Thùy Dung"}.issubset(voices)
     assert c.post(f"{url}/render", params={"mode": "dub", "voice": "invalid"}).status_code == 422
     segs = c.get(f"{url}/segments").json()
     segs[0].update(start_ms=300, end_ms=550, vi="Còn chữ 汉")
     segs[1].update(start_ms=600, end_ms=1000, vi="Câu sau")
     segs[2]["vi"] = "Tạm biệt"
     assert c.put(f"{url}/segments", json=segs).status_code == 200
-    assert c.post(f"{url}/render", params={"mode": "dub", "voice": "Ngọc Trân", "background": "none"}).status_code == 202
+    assert c.post(f"{url}/render", params={"mode": "dub", "voice": "Adam", "background": "none"}).status_code == 202
     drain(w)
     failed = c.get(url).json()
     assert failed["status"] == "failed" and "DUB_UNTRANSLATED" in failed["error"]
@@ -371,7 +373,7 @@ def test_dub_voice_retry_and_separate_downloads(ctx, media, monkeypatch):
     assert c.put(f"{url}/segments", json=segs).status_code == 200
     assert c.post(f"{url}/retry").status_code == 202
     drain(w)
-    assert calls[-1] == ("Ngọc Trân", ["Dài hơn khung", "Câu sau", segs[2]["vi"]])
+    assert calls[-1] == ("Adam", ["Dài hơn khung", "Câu sau", segs[2]["vi"]])
     assert c.get(url).json()["outputs"] == ["dub"]
     assert c.get(f"{url}/download?type=mp4").status_code == 404
     output = settings.data_dir / jid / dub.DUB_OUTPUT
@@ -382,7 +384,7 @@ def test_dub_voice_retry_and_separate_downloads(ctx, media, monkeypatch):
     assert any(pcm[dub.RATE * 2 * 35 // 100:dub.RATE * 2 * 45 // 100])
     assert c.get(f"{url}/download?type=dub").content == output.read_bytes()
     report = c.get(f"{url}/dub-report").json()
-    assert report["voice"] == "Ngọc Trân"
+    assert report["voice"] == "Adam"
     assert {k: report["lines"][0][k] for k in ("idx", "speed", "slot_ms", "natural_ms", "voice_ms")} == {
         "idx": 0, "speed": 1.0, "slot_ms": 300, "natural_ms": 1000, "voice_ms": 1000,
     }
@@ -390,7 +392,7 @@ def test_dub_voice_retry_and_separate_downloads(ctx, media, monkeypatch):
     segs[0]["dub_speed"] = 2.0
     assert c.put(f"{url}/segments", json=segs).status_code == 200
     assert c.get(url).json()["outputs"] == []
-    assert c.post(f"{url}/render", params={"mode": "dub", "voice": "Ngọc Trân"}).status_code == 202
+    assert c.post(f"{url}/render", params={"mode": "dub", "voice": "Adam"}).status_code == 202
     drain(w)
     assert len(calls) == 1, "đổi tốc độ dùng lại giọng đã tạo, không chạy TTS lại"
     sped_up = c.get(f"{url}/dub-report").json()["lines"][0]
@@ -416,9 +418,9 @@ def test_dub_voice_retry_and_separate_downloads(ctx, media, monkeypatch):
         "export_queued", "export_started", "export_finished", "options_saved", "subtitles_saved",
     ]
     assert "DUB_UNTRANSLATED" in events[8]["detail"]
-    assert events[12]["detail"] == "MP4 lồng tiếng · Ngọc Trân · VieNeu-TTS v3 Turbo"
+    assert events[12]["detail"] == "MP4 lồng tiếng · Adam · VieNeu-TTS v3 Turbo"
     assert events[19]["detail"] == "MP4 phụ đề"
-    assert details["job"]["options"]["dub_voice"] == "Ngọc Trân"
+    assert details["job"]["options"]["dub_voice"] == "Adam"
     assert details["media"]["has_audio"] and details["media"]["size_bytes"] == media["sample"].stat().st_size
     assert details["segment_count"] == 3 and details["transcript_sources"] == ["audio"]
     assert c.get(f"{url}/transcripts/ocr").status_code == 404

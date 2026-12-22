@@ -44,7 +44,7 @@ if (-not (Test-Path $BackendPython)) {
     if ($LASTEXITCODE -ne 0) { throw "Could not create the Python virtual environment." }
 }
 
-& $BackendPython -c "import uvicorn, pymysql, playwright" 2>$null
+& $BackendPython -c "import uvicorn, pymysql, playwright, psutil" 2>$null
 if ($LASTEXITCODE -ne 0) {
     & $BackendPython -m pip install -r "backend/requirements.txt"
     if ($LASTEXITCODE -ne 0) { throw "Failed to install Python dependencies." }

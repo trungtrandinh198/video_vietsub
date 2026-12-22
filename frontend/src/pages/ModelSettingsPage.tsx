@@ -20,7 +20,7 @@ export function ModelSettingsPage() {
   const [data, setData] = useState<ModelSettings | null>(null);
   const [input, setInput] = useState("");
   const [geminiId, setGeminiId] = useState("");
-  const [busy, setBusy] = useState("");
+  const [busy, setBusy] = useState<Record<string, string>>({});
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
 
@@ -30,28 +30,36 @@ export function ModelSettingsPage() {
   }, []);
 
   useEffect(() => { void load(); }, [load]);
-  const polling = Boolean(busy || data?.progress);
+  const polling = Boolean(Object.keys(busy).length || data?.progress);
   useEffect(() => {
     if (!polling) return;
     const timer = setInterval(load, 1500);
     return () => clearInterval(timer);
   }, [load, polling]);
 
-  async function act(label: string, operation: () => Promise<{ message: string }>) {
-    if (busy) return;
-    setBusy(label);
+  async function act(key: string, label: string, operation: () => Promise<{ message: string }>) {
+    if (busy[key]) return;
+    setBusy((current) => ({ ...current, [key]: label }));
     setMessage("");
     setError("");
     try { setMessage((await operation()).message); }
     catch (e) { setError(e instanceof Error ? e.message : "Không thực hiện được thao tác model."); }
-    finally { await load(); setBusy(""); }
+    finally {
+      await load();
+      setBusy((current) => {
+        const next = { ...current };
+        delete next[key];
+        return next;
+      });
+    }
   }
 
-  const progress = data?.progress;
+  const operations = data?.operations ?? (data?.progress ? [data.progress] : []);
   const geminiModels = data?.entries.filter(isGemini) ?? [];
   const activeGemini = geminiModels.find((m) => m.active);
   const selectedGemini = geminiModels.find((m) => m.id === geminiId) ?? activeGemini ?? geminiModels[0];
-  const locked = Boolean(busy || progress);
+  const locked = Boolean(busy.defaults);
+  const modelBusy = (id: string) => Boolean(busy[id] || operations.some((operation) => operation.id === id));
   const canActivate = (m?: LocalModel) => Boolean(m?.installed && m.check && !m.runtime_error);
   const modelName = (id: string) => data?.entries.find((model) => model.id === id)?.label ?? id;
 
@@ -67,12 +75,16 @@ export function ModelSettingsPage() {
       <ApiUsage />
       {error && <p role="alert" className="rounded border border-red-300 bg-red-50 p-3 text-sm text-red-800">{error}</p>}
       {message && <p role="status" className="text-sm text-emerald-800">{message}</p>}
-      {locked && (
+      {(operations.length > 0 || Object.keys(busy).length > 0) && (
         <div role="status" className="space-y-1 rounded border border-sky-200 bg-sky-50 p-3 text-sm">
-          <p>{progress ? `${modelName(progress.id)}: ${progress.message}` : busy}</p>
-          {progress?.total && progress.done !== null
-            ? <progress aria-label="Tiến độ tải model" value={progress.done} max={progress.total} className="block w-full" />
-            : <progress aria-label="Đang xử lý model" className="block w-full" />}
+          {operations.map((progress) => <div key={progress.id}>
+            <p>{modelName(progress.id)}: {progress.message}</p>
+            {progress.total && progress.done !== null
+              ? <progress aria-label="Tiến độ tải model" value={progress.done} max={progress.total} className="block w-full" />
+              : <progress aria-label="Đang xử lý model" className="block w-full" />}
+          </div>)}
+          {Object.entries(busy).filter(([key]) => !operations.some((operation) => operation.id === key))
+            .map(([key, label]) => <p key={key}>{label}</p>)}
         </div>
       )}
       {data && data.fast_export !== undefined && (
@@ -81,7 +93,7 @@ export function ModelSettingsPage() {
           <select id="export-mode" className="field max-w-full" disabled={locked}
             value={data.fast_export ? "fast" : "cpu"} onChange={(e) => {
               const fast = e.currentTarget.value === "fast";
-              void act("Đang lưu chế độ xuất", () => api.setFastExport(fast));
+              void act("defaults", "Đang lưu chế độ xuất", () => api.setFastExport(fast));
             }}>
             <option value="fast">Nhanh · Tự động</option>
             <option value="cpu">Chất lượng cao · CPU (x264)</option>
@@ -100,8 +112,8 @@ export function ModelSettingsPage() {
               <h2 className="font-semibold">{profile.name}</h2>
               <p className="text-sm text-stone-600">{profile.note}</p>
               {!ready && <p className="text-xs text-stone-600">Cài và chạy thử cả hai model ở danh mục bên dưới.</p>}
-              <button type="button" disabled={locked || !ready} className={button}
-                onClick={() => act("Đang lưu cấu hình", () => api.setDefaultModels(profile.ids))}>Áp dụng cấu hình</button>
+              <button type="button" disabled={locked || !ready || profile.ids.some(modelBusy)} className={button}
+                onClick={() => act("defaults", "Đang lưu cấu hình", () => api.setDefaultModels(profile.ids))}>Áp dụng cấu hình</button>
             </section>
           );
         })}
@@ -109,14 +121,14 @@ export function ModelSettingsPage() {
       </div>
       <form className="surface space-y-3 p-5" onSubmit={(event) => {
         event.preventDefault();
-        void act("Đang cài model theo link", () => api.installModel(input.trim()));
+        void act("install", "Đang cài model theo link", () => api.installModel(input.trim()));
       }}>
         <label className="block text-sm font-medium" htmlFor="model-tag">Tên hoặc link Ollama trong danh mục</label>
         <div className="flex flex-wrap gap-2">
           <input id="model-tag" value={input} onChange={(e) => setInput(e.currentTarget.value)}
             placeholder="https://ollama.com/library/translategemma:4b" maxLength={180}
             className="field min-w-0 flex-1" />
-          <button type="submit" className={button} disabled={locked || !input.trim()}>Cài model</button>
+          <button type="submit" className={button} disabled={!!busy.install || !input.trim()}>Cài model</button>
         </div>
         <p className="text-xs text-stone-600">Link chỉ dùng để chọn model Ollama được hỗ trợ. Để dùng API VieNeu, chọn ở mục Lồng tiếng Việt.</p>
       </form>
@@ -152,17 +164,17 @@ export function ModelSettingsPage() {
                     {m.runtime_error && <p className="break-words text-xs text-amber-800">{m.runtime_error}</p>}
                   </div>
                   <div className="flex flex-wrap gap-2">
-                    {!m.installed && !isGemini(m) && !["vieneu-v4", "deepl"].includes(m.id) && <button type="button" className={button} disabled={locked || !!m.runtime_error}
-                      onClick={() => act(`Đang cài ${m.label}`, () => api.installModel(m.id))}>Cài đặt</button>}
-                    <button type="button" className={button} disabled={locked || !m.installed || !!m.runtime_error}
-                      onClick={() => act(`Đang thử ${m.label}`, () => api.testModel(m.id))}>
+                    {!m.installed && !isGemini(m) && !["vieneu-v4", "deepl"].includes(m.id) && <button type="button" className={button} disabled={modelBusy(m.id) || !!m.runtime_error}
+                      onClick={() => act(m.id, `Đang cài ${m.label}`, () => api.installModel(m.id))}>Cài đặt</button>}
+                    <button type="button" className={button} disabled={modelBusy(m.id) || !m.installed || !!m.runtime_error}
+                      onClick={() => act(m.id, `Đang thử ${m.label}`, () => api.testModel(m.id))}>
                       {m.id === "vieneu-v4" ? "Kiểm tra kết nối" : m.id === "deepl" || isGemini(m) ? "Dịch thử" : "Chạy thử"}</button>
-                    <button type="button" className={button} disabled={locked || m.active || !canActivate(m)}
-                      onClick={() => act("Đang lưu mặc định", () => api.setDefaultModels([m.id]))}>Dùng mặc định</button>
+                    <button type="button" className={button} disabled={locked || modelBusy(m.id) || m.active || !canActivate(m)}
+                      onClick={() => act("defaults", "Đang lưu mặc định", () => api.setDefaultModels([m.id]))}>Dùng mặc định</button>
                     {m.removable && m.installed && !m.active &&
-                      <button type="button" className={button} disabled={locked} onClick={() => {
+                      <button type="button" className={button} disabled={modelBusy(m.id)} onClick={() => {
                         if (confirm(`Gỡ ${m.label}? Video và phụ đề đã lưu không bị xóa.`)) {
-                          void act(`Đang gỡ ${m.label}`, () => api.removeModel(m.id));
+                          void act(m.id, `Đang gỡ ${m.label}`, () => api.removeModel(m.id));
                         }
                       }}>Gỡ</button>}
                   </div>

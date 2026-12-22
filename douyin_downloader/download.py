@@ -16,6 +16,7 @@ from playwright.sync_api import sync_playwright
 
 MAX_BYTES = 512 * 1024 * 1024
 DOWNLOAD_DIR = Path(__file__).resolve().parent / "downloads"
+REDNOTE_HOSTS = {"rednote.com", "www.rednote.com", "xiaohongshu.com", "www.xiaohongshu.com"}
 
 
 class DownloadError(Exception):
@@ -54,7 +55,7 @@ def video_id(url: str) -> str:
 
 
 def rednote_id(url: str) -> str:
-    parts = checked_parts(url, {"rednote.com", "www.rednote.com"})
+    parts = checked_parts(url, REDNOTE_HOSTS)
     match = re.fullmatch(r"/discovery/item/([0-9a-f]{24})/?", parts.path)
     if not match:
         raise DownloadError("Cần link RedNote dạng /discovery/item/ID.")
@@ -64,20 +65,27 @@ def rednote_id(url: str) -> str:
 def resolve_link(text: str) -> tuple[str, str, str]:
     url = extract_link(text)
     parts = urlsplit(url)
-    if parts.hostname == "v.douyin.com":
-        checked_parts(url, {"v.douyin.com"})
-        if not re.fullmatch(r"/[A-Za-z0-9_-]+/?", parts.path):
-            raise DownloadError("Link rút gọn Douyin không hợp lệ.")
-        connection = http.client.HTTPSConnection("v.douyin.com", timeout=15)
+    host = parts.hostname
+    if host in ("v.douyin.com", "xhslink.com"):
+        is_rednote = host == "xhslink.com"
+        if is_rednote and parts.scheme == "http":
+            url = parts._replace(scheme="https").geturl()
+        checked_parts(url, {host})
+        pattern = r"/o/[A-Za-z0-9_-]+/?" if is_rednote else r"/[A-Za-z0-9_-]+/?"
+        if not re.fullmatch(pattern, parts.path):
+            raise DownloadError("Link rút gọn không hợp lệ.")
+        connection = http.client.HTTPSConnection(host, timeout=15)
         try:
             path = parts.path + ("?" + parts.query if parts.query else "")
             connection.request("GET", path, headers={"User-Agent": "Mozilla/5.0"})
             response = connection.getresponse()
             location = response.getheader("Location")
             if response.status not in (301, 302, 303, 307, 308) or not location:
-                raise DownloadError("Không lấy được đích của link rút gọn Douyin.")
+                raise DownloadError("Không lấy được đích của link rút gọn.")
         finally:
             connection.close()
+        if is_rednote:
+            return "rednote", rednote_id(location), location
         destination = checked_parts(location, {"www.iesdouyin.com", "www.douyin.com", "douyin.com"})
         match = re.fullmatch(r"/(?:share/)?video/([0-9]+)/?", destination.path)
         if not match:
@@ -86,7 +94,7 @@ def resolve_link(text: str) -> tuple[str, str, str]:
         return "douyin", identifier, f"https://www.douyin.com/jingxuan?modal_id={identifier}"
     if parts.hostname in {"douyin.com", "www.douyin.com"}:
         return "douyin", video_id(url), url
-    if parts.hostname in {"rednote.com", "www.rednote.com"}:
+    if parts.hostname in REDNOTE_HOSTS:
         return "rednote", rednote_id(url), url
     raise DownloadError("Chỉ hỗ trợ link Douyin hoặc RedNote.")
 
@@ -111,7 +119,8 @@ def save_video(page, expected_id: str, output: Path, platform: str = "douyin") -
                 if (typeof raw !== 'string') continue;
                 let url;
                 try { url = new URL(raw); } catch { continue; }
-                if (url.protocol === 'http:' && url.hostname.endsWith('.rednotecdn.com')) url.protocol = 'https:';
+                if (url.protocol === 'http:' && (url.hostname.endsWith('.rednotecdn.com')
+                    || url.hostname.endsWith('.xhscdn.com'))) url.protocol = 'https:';
                 if (url.protocol === 'https:') sources.push(url.href);
               }
             }
