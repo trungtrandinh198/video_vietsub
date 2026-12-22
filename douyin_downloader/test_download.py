@@ -167,6 +167,18 @@ class DownloadTests(unittest.TestCase):
     def test_share_and_rednote_links(self):
         rednote = "https://www.rednote.com/discovery/item/6aef35b5000000000602fb76"
         self.assertEqual(rednote_id(rednote), "6aef35b5000000000602fb76")
+        douyin_text = (
+            "xem ngay vidoe của tôi "
+            "https://www.douyin.com/jingxuan?modal_id=7710434584214637850 , vidoe rất hay"
+        )
+        self.assertEqual(
+            resolve_link(douyin_text),
+            (
+                "douyin",
+                "7710434584214637850",
+                "https://www.douyin.com/jingxuan?modal_id=7710434584214637850",
+            ),
+        )
         self.assertEqual(resolve_link(f"Xem {rednote} nhé")[:2], ("rednote", "6aef35b5000000000602fb76"))
         with self.assertRaises(DownloadError):
             resolve_link(f"{rednote} https://www.douyin.com/video/123")

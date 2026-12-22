@@ -124,15 +124,15 @@ Video hoàn tất được lưu vào `DATA_DIR/douyin_downloads` và hiện tron
 
 ### API tải video cho macOS Shortcuts
 
-Tạo khóa ngẫu nhiên bằng `python -c "import secrets; print(secrets.token_urlsafe(32))"`, đặt giá trị vào `SHORTCUT_API_KEY` trong `backend/.env`, rồi khởi động lại ứng dụng. Khóa phải có ít nhất 32 ký tự; không chia sẻ khóa. API yêu cầu header `Authorization: Bearer <khóa>` cho **mọi** yêu cầu, kể cả tải MP4. Dùng HTTPS khi truyền qua mạng không tin cậy; không công khai ứng dụng HTTP ra Internet.
+Tạo khóa ngẫu nhiên bằng `python -c "import secrets; print(secrets.token_urlsafe(32))"`, đặt giá trị vào `SHORTCUT_API_KEY` trong `backend/.env`, rồi khởi động lại ứng dụng. Khóa phải có ít nhất 32 ký tự; không chia sẻ khóa. Header `Authorization: Bearer <khóa>` bắt buộc cho các yêu cầu bắt đầu tải và kiểm tra trạng thái. Riêng link tải MP4 là công khai, không cần key; bất kỳ ai có link đều có thể tải video. Không dùng cho video riêng tư. Dùng HTTPS khi truyền qua mạng không tin cậy; không công khai ứng dụng HTTP ra Internet.
 
-Để chờ tải xong trong một yêu cầu, gửi `POST /api/shortcuts/downloads/wait`, header `Content-Type: application/json`, body `{"url":"<link hoặc nội dung chia sẻ>"}`. Phản hồi HTTP 200 gồm `task_id`, `status: "completed"` và `download_url`. Sau đó gọi `GET` tới `download_url` với cùng header `Authorization` để lấy MP4. Máy chủ chờ tối đa 15 phút; lỗi tải trả 502, hết thời gian chờ trả 504 kèm mã tác vụ trong thông báo. Tác vụ có thể vẫn tiếp tục chạy sau khi hết thời gian chờ hoặc client ngắt kết nối. Shortcuts hoặc proxy có thể ngắt kết nối sớm hơn; khi đó dùng API bất đồng bộ dưới đây.
+Để chờ tải xong trong một yêu cầu, gửi `POST /api/shortcuts/downloads/wait`, header `Content-Type: application/json` và `Authorization: Bearer <khóa>`, body `{"url":"<link hoặc nội dung chia sẻ>"}`. Phản hồi HTTP 200 gồm `task_id`, `status: "completed"` và `download_url` (đường dẫn kết thúc bằng `.mp4`). Gọi `GET` tới `download_url` không cần header `Authorization` để lấy MP4. Máy chủ chờ tối đa 15 phút; lỗi tải trả 502, hết thời gian chờ trả 504 kèm mã tác vụ trong thông báo. Tác vụ có thể vẫn tiếp tục chạy sau khi hết thời gian chờ hoặc client ngắt kết nối. Shortcuts hoặc proxy có thể ngắt kết nối sớm hơn; khi đó dùng API bất đồng bộ dưới đây.
 
 API bất đồng bộ:
 
 1. Gửi `POST /api/shortcuts/downloads`, header `Content-Type: application/json`, body `{"url":"<link hoặc nội dung chia sẻ>"}`. Phản hồi HTTP 202 chứa `task_id` và `status`.
 2. Gọi `GET /api/shortcuts/downloads/<task_id>` mỗi vài giây. Khi `status` là `completed`, phản hồi có `download_url`; khi `failed`, đọc `message`. Các trạng thái đang chạy là `starting`, `waiting`, `downloading`.
-3. Gọi `GET` tới `download_url` với cùng header `Authorization` để lấy file MP4. Link không chứa khóa và không mở được nếu thiếu header.
+3. Gọi `GET` tới `download_url` (dạng `/api/shortcuts/videos/<video_id>.mp4`) để lấy file MP4 công khai, không cần header `Authorization`.
 
 Trong Shortcuts, dùng **Lấy nội dung URL** để gửi JSON và đọc từ điển kết quả, lặp bước kiểm tra trạng thái với **Chờ**, rồi dùng **Lấy nội dung URL** và **Lưu tệp** cho MP4. Dùng địa chỉ IP hoặc tên máy chủ mà máy Mac truy cập được thay cho `localhost` nếu máy chủ chạy ở máy khác. Chỉ một lần tải được chạy cùng lúc; API trả 409 khi bận. Video đã tải được dùng lại. Trạng thái 100 tác vụ gần nhất chỉ lưu trong bộ nhớ và mất khi khởi động lại; file MP4 vẫn được giữ.
 
