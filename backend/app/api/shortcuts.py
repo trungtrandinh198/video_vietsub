@@ -72,7 +72,8 @@ def status(task_id: str, request: Request):
     return result
 
 
-@router.get("/videos/{video_id}", name="shortcut_video", dependencies=[Depends(require_key)])
+@router.get("/videos/{video_id}", include_in_schema=False, dependencies=[Depends(require_key)])
+@router.get("/videos/{video_id}.mp4", name="shortcut_video")
 def video(video_id: str, request: Request):
     path = _video_path(video_id, request)
     return FileResponse(path, media_type="video/mp4", filename=path.name, headers={"Cache-Control": "private, no-store"})

@@ -216,9 +216,12 @@ def test_shortcut_api_returns_protected_download_and_keeps_prior_result(data_dir
             if status["status"] == "completed":
                 break
             time.sleep(0.01)
-        assert status["download_url"] == "http://testserver/api/shortcuts/videos/123"
-        assert client.get(status["download_url"]).status_code == 401
-        assert client.get(status["download_url"], headers=headers).content == b"video"
+        assert status["download_url"] == "http://testserver/api/shortcuts/videos/123.mp4"
+        download_response = client.get(status["download_url"])
+        assert download_response.content == b"video"
+        assert download_response.headers["content-type"] == "video/mp4"
+        assert 'filename="123.mp4"' in download_response.headers["content-disposition"]
+        assert client.get("/api/shortcuts/videos/123", headers=headers).content == b"video"
         second = client.post(url, headers=headers, json={"url": "https://www.douyin.com/video/123"}).json()
         assert second["task_id"] != first_id
         assert client.get(f"{url}/{first_id}", headers=headers).json()["download_url"] == status["download_url"]
@@ -266,7 +269,7 @@ def test_shortcut_reuses_existing_video_through_real_subprocess(data_dir, media,
     with TestClient(app) as client:
         endpoint = "/api/shortcuts/downloads/wait" if wait else "/api/shortcuts/downloads"
         response = client.post(endpoint, headers=headers, json={
-            "url": "https://www.douyin.com/video/123",
+            "url": "xem ngay vidoe của tôi https://www.douyin.com/jingxuan?modal_id=123 , vidoe rất hay",
         })
         assert response.status_code == (200 if wait else 202)
         task_id = response.json()["task_id"]
@@ -279,7 +282,7 @@ def test_shortcut_reuses_existing_video_through_real_subprocess(data_dir, media,
                     break
                 time.sleep(0.01)
         assert status["status"] == "completed", status
-        assert client.get(status["download_url"], headers=headers).content == media["sample"].read_bytes()
+        assert client.get(status["download_url"]).content == media["sample"].read_bytes()
 
 
 def test_shortcut_wait_returns_link_only_after_download(data_dir, monkeypatch):
@@ -337,7 +340,7 @@ def test_shortcut_wait_returns_link_only_after_download(data_dir, monkeypatch):
         response = responses[0]
         assert response.status_code == 200
         assert response.json()["status"] == "completed"
-        assert client.get(response.json()["download_url"], headers=headers).content == b"video"
+        assert client.get(response.json()["download_url"]).content == b"video"
 
 
 def test_shortcut_wait_reports_failure_and_timeout(data_dir, monkeypatch):
