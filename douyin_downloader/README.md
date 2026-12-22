@@ -1,4 +1,4 @@
-# Thử tải video Douyin và RedNote
+# Thử tải video Douyin, RedNote, TikTok và Facebook Reels
 
 Công cụ thử nghiệm độc lập, chưa tích hợp vào website. Chỉ tải nội dung bạn có quyền sử dụng.
 
@@ -9,6 +9,8 @@ python3 -m venv douyin_downloader/.venv
 douyin_downloader/.venv/bin/pip install -r douyin_downloader/requirements.txt
 douyin_downloader/.venv/bin/python douyin_downloader/download.py "https://www.douyin.com/jingxuan?modal_id=7711172615209110847"
 douyin_downloader/.venv/bin/python douyin_downloader/download.py --auto "http://xhslink.com/o/1U79pZKzmf1"
+douyin_downloader/.venv/bin/python douyin_downloader/download.py --auto "https://vt.tiktok.com/ZSGvcTg9A/"
+douyin_downloader/.venv/bin/python douyin_downloader/download.py --auto "https://www.facebook.com/share/r/1E3RMermGC/?mibextid=wwXIfr"
 ```
 
 Trên Windows, thay `douyin_downloader/.venv/bin/` bằng `douyin_downloader\.venv\Scripts\`.
@@ -20,7 +22,9 @@ File được lưu vào `douyin_downloader/downloads/`, không ghi đè file đ�
 xóa khi cửa sổ đóng.
 
 Hỗ trợ link video Douyin, link rút gọn `v.douyin.com` và `xhslink.com/o/…` (tự chuyển sang HTTPS),
-link `/discovery/item/ID` trên `rednote.com` hoặc `xiaohongshu.com`
+link `/discovery/item/ID` trên `rednote.com` hoặc `xiaohongshu.com`,
+link TikTok `/@username/video/ID`, `vt.tiktok.com`, `vm.tiktok.com`,
+link Facebook Reels công khai `/share/r/…` hoặc `/reel/ID` (ưu tiên HD, sau đó SD)
 và nội dung chia sẻ có đúng một link. Giới hạn 512 MB. Nếu không xác định được đúng ID video
 hoặc nền tảng chặn truy cập, công cụ sẽ báo lỗi thay vì lưu nhầm. URL và giao diện của các nền tảng
 có thể thay đổi, nên không đảm bảo mọi video đều tải được.

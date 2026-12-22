@@ -17,6 +17,9 @@ from playwright.sync_api import sync_playwright
 MAX_BYTES = 512 * 1024 * 1024
 DOWNLOAD_DIR = Path(__file__).resolve().parent / "downloads"
 REDNOTE_HOSTS = {"rednote.com", "www.rednote.com", "xiaohongshu.com", "www.xiaohongshu.com"}
+TIKTOK_HOSTS = {"www.tiktok.com", "tiktok.com"}
+TIKTOK_SHORT_HOSTS = {"vt.tiktok.com", "vm.tiktok.com"}
+FACEBOOK_HOSTS = {"facebook.com", "www.facebook.com", "web.facebook.com", "m.facebook.com"}
 
 
 class DownloadError(Exception):
@@ -62,11 +65,51 @@ def rednote_id(url: str) -> str:
     return match.group(1)
 
 
+def tiktok_id(url: str) -> str:
+    parts = checked_parts(url, TIKTOK_HOSTS)
+    match = re.fullmatch(r"/@[A-Za-z0-9_.-]+/video/([0-9]+)/?", parts.path)
+    if not match:
+        raise DownloadError("Cần link TikTok dạng /@username/video/ID.")
+    return match.group(1)
+
+
+def facebook_id(url: str) -> str:
+    parts = checked_parts(url, FACEBOOK_HOSTS)
+    match = re.fullmatch(r"/reel/([0-9]+)/?", parts.path)
+    if not match:
+        raise DownloadError("Cần link Facebook Reel dạng /reel/ID.")
+    return match.group(1)
+
+
+ID_PARSERS = {"douyin": video_id, "rednote": rednote_id, "tiktok": tiktok_id, "facebook": facebook_id}
+
+
+def redirect_location(host: str, path: str, query: str) -> str:
+    connection = http.client.HTTPSConnection(host, timeout=15)
+    try:
+        target = path + ("?" + query if query else "")
+        connection.request("GET", target, headers={"User-Agent": "Mozilla/5.0"})
+        response = connection.getresponse()
+        location = response.getheader("Location")
+        if response.status not in (301, 302, 303, 307, 308) or not location:
+            raise DownloadError("Không lấy được đích của link rút gọn.")
+        return location
+    finally:
+        connection.close()
+
+
 def resolve_link(text: str) -> tuple[str, str, str]:
     url = extract_link(text)
     parts = urlsplit(url)
     host = parts.hostname
-    if host in ("v.douyin.com", "xhslink.com"):
+    if host in FACEBOOK_HOSTS:
+        for _ in range(3):
+            parts = checked_parts(url, FACEBOOK_HOSTS)
+            if not re.fullmatch(r"/share/r/[A-Za-z0-9_-]+/?", parts.path):
+                break
+            url = redirect_location(parts.netloc, parts.path, parts.query)
+        return "facebook", facebook_id(url), url
+    if host and (host in ("v.douyin.com", "xhslink.com") or host in TIKTOK_SHORT_HOSTS):
         is_rednote = host == "xhslink.com"
         if is_rednote and parts.scheme == "http":
             url = parts._replace(scheme="https").geturl()
@@ -74,18 +117,11 @@ def resolve_link(text: str) -> tuple[str, str, str]:
         pattern = r"/o/[A-Za-z0-9_-]+/?" if is_rednote else r"/[A-Za-z0-9_-]+/?"
         if not re.fullmatch(pattern, parts.path):
             raise DownloadError("Link rút gọn không hợp lệ.")
-        connection = http.client.HTTPSConnection(host, timeout=15)
-        try:
-            path = parts.path + ("?" + parts.query if parts.query else "")
-            connection.request("GET", path, headers={"User-Agent": "Mozilla/5.0"})
-            response = connection.getresponse()
-            location = response.getheader("Location")
-            if response.status not in (301, 302, 303, 307, 308) or not location:
-                raise DownloadError("Không lấy được đích của link rút gọn.")
-        finally:
-            connection.close()
+        location = redirect_location(host, parts.path, parts.query)
         if is_rednote:
             return "rednote", rednote_id(location), location
+        if host in TIKTOK_SHORT_HOSTS:
+            return "tiktok", tiktok_id(location), location
         destination = checked_parts(location, {"www.iesdouyin.com", "www.douyin.com", "douyin.com"})
         match = re.fullmatch(r"/(?:share/)?video/([0-9]+)/?", destination.path)
         if not match:
@@ -96,17 +132,61 @@ def resolve_link(text: str) -> tuple[str, str, str]:
         return "douyin", video_id(url), url
     if parts.hostname in REDNOTE_HOSTS:
         return "rednote", rednote_id(url), url
-    raise DownloadError("Chỉ hỗ trợ link Douyin hoặc RedNote.")
+    if host in TIKTOK_HOSTS:
+        return "tiktok", tiktok_id(url), url
+    raise DownloadError("Chỉ hỗ trợ link Douyin, RedNote, TikTok hoặc Facebook Reels.")
 
 
 def save_video(page, expected_id: str, output: Path, platform: str = "douyin") -> int:
-    page_id = rednote_id(page.url) if platform == "rednote" else video_id(page.url)
+    page_id = ID_PARSERS[platform](page.url)
     if page_id != expected_id:
         raise DownloadError("Trang đã chuyển sang video khác; hãy mở lại link cần tải.")
     key = "__douyin_download_" + uuid.uuid4().hex
     metadata = page.evaluate(
         """async ({key, maxBytes, expectedId, platform}) => {
           const sources = [];
+          if (platform === 'facebook') {
+            const sd = [];
+            for (const script of document.querySelectorAll('script[type="application/json"]')) {
+              if (!script.textContent.includes('browser_native_')) continue;
+              let root;
+              try { root = JSON.parse(script.textContent); }
+              catch { continue; }
+              const pending = [root];
+              while (pending.length) {
+                const item = pending.pop();
+                if (!item || typeof item !== 'object') continue;
+                if (item.id === expectedId) {
+                  for (const [raw, list] of [[item.browser_native_hd_url, sources], [item.browser_native_sd_url, sd]]) {
+                    if (typeof raw !== 'string' || !URL.canParse(raw)) continue;
+                    const url = new URL(raw);
+                    if (url.protocol === 'https:' && url.hostname.endsWith('.fbcdn.net')) list.push(url.href);
+                  }
+                }
+                pending.push(...Object.values(item));
+              }
+            }
+            sources.push(...sd);
+          }
+          if (platform === 'tiktok') {
+            const data = document.getElementById('__UNIVERSAL_DATA_FOR_REHYDRATION__');
+            let item;
+            try {
+              item = JSON.parse(data?.textContent || '{}').__DEFAULT_SCOPE__?.['webapp.video-detail']
+                ?.itemInfo?.itemStruct;
+            } catch { return {error: 'Không đọc được dữ liệu video TikTok.'}; }
+            if (item?.id !== expectedId || !item.video) {
+              return {error: 'Không tìm thấy video TikTok đúng ID trên trang.'};
+            }
+            const loaded = new Set(performance.getEntriesByType('resource').map(entry => entry.name));
+            const urls = (item.video.bitrateInfo || []).flatMap(stream => stream.PlayAddr?.UrlList || []);
+            urls.push(item.video.playAddr, item.video.downloadAddr);
+            for (const url of new Set(urls)) {
+              if (typeof url !== 'string' || !url.startsWith('https://')) continue;
+              if (loaded.has(url)) sources.unshift(url);
+              else sources.push(url);
+            }
+          }
           if (platform === 'rednote') {
             const note = window.__INITIAL_STATE__?.note?.noteDetailMap?.[expectedId]?.note;
             if (!note || note.noteId !== expectedId) {
@@ -216,7 +296,7 @@ def save_video(page, expected_id: str, output: Path, platform: str = "douyin") -
             header = file.read(12)
         if len(header) < 12 or header[4:8] != b"ftyp":
             raise DownloadError("Dữ liệu nhận được không phải file MP4 hợp lệ.")
-        page_id = rednote_id(page.url) if platform == "rednote" else video_id(page.url)
+        page_id = ID_PARSERS[platform](page.url)
         if page_id != expected_id:
             raise DownloadError("Trang đã chuyển sang video khác trong khi tải.")
         try:
@@ -230,7 +310,7 @@ def save_video(page, expected_id: str, output: Path, platform: str = "douyin") -
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Tải video Douyin hoặc RedNote bằng Chrome.")
+    parser = argparse.ArgumentParser(description="Tải video Douyin, RedNote, TikTok hoặc Facebook Reels bằng Chrome.")
     parser.add_argument("url", help="Link hoặc nội dung chia sẻ video")
     parser.add_argument("--auto", action="store_true", help="Không chờ xác nhận; dùng khi video tự phát.")
     parser.add_argument("--output-dir", type=Path, default=DOWNLOAD_DIR, help="Thư mục lưu video.")
@@ -238,7 +318,7 @@ def main() -> int:
     args = parser.parse_args()
     try:
         platform, expected_id, url = resolve_link(args.url)
-        name = f"rednote_{expected_id}" if platform == "rednote" else expected_id
+        name = expected_id if platform == "douyin" else f"{platform}_{expected_id}"
         output = args.output_dir / f"{name}.mp4"
         if output.exists() or output.is_symlink():
             if args.reuse_existing and not output.is_symlink() and output.is_file():
@@ -259,7 +339,7 @@ def main() -> int:
                 if platform == "rednote" and parts.hostname in {"rednote.com", "www.rednote.com"} \
                         and parts.path.startswith("/website-login"):
                     raise DownloadError("RedNote chuyển tới trang đăng nhập; không thể tải video ẩn danh.")
-                page_id = rednote_id(page.url) if platform == "rednote" else video_id(page.url)
+                page_id = ID_PARSERS[platform](page.url)
                 if page_id != expected_id:
                     raise DownloadError("Trang đã chuyển sang video khác; hãy mở lại link cần tải.")
                 if not args.auto:
@@ -267,6 +347,14 @@ def main() -> int:
                     input("Khi đúng video đang phát, quay lại đây và nhấn Enter: ")
                 page.wait_for_function(
                     """({expectedId, platform}) => {
+                      if (platform === 'facebook') {
+                        return [...document.querySelectorAll('script[type="application/json"]')]
+                          .some(s => s.textContent.includes(expectedId) && s.textContent.includes('browser_native_'));
+                      }
+                      if (platform === 'tiktok') {
+                        return document.getElementById('__UNIVERSAL_DATA_FOR_REHYDRATION__')?.textContent
+                          && [...document.querySelectorAll('video')].some(v => v.readyState >= 2);
+                      }
                       if (platform === 'rednote') {
                         const note = window.__INITIAL_STATE__?.note?.noteDetailMap?.[expectedId]?.note;
                         if (!note) return false;

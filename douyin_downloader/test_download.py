@@ -11,6 +11,91 @@ from playwright.sync_api import sync_playwright
 
 
 class DownloadTests(unittest.TestCase):
+    def test_facebook_share_checks_each_redirect(self):
+        link = "https://www.facebook.com/share/r/1E3RMermGC/?mibextid=wwXIfr"
+        target = "https://web.facebook.com/reel/1823863208928576/"
+        with patch("download.http.client.HTTPSConnection") as factory:
+            response = factory.return_value.getresponse.return_value
+            response.status = 302
+            response.getheader.side_effect = [
+                "https://web.facebook.com/share/r/1E3RMermGC/", target,
+                "https://www.facebook.com.example.org/share/r/abc/",
+            ]
+            self.assertEqual(resolve_link(link), ("facebook", "1823863208928576", target))
+            with self.assertRaises(DownloadError):
+                resolve_link(link)
+            self.assertEqual(factory.call_count, 3)
+
+    def test_facebook_prefers_matching_hd_and_falls_back_to_sd(self):
+        html = """
+          <script type="application/json">[
+            {"id":"123","browser_native_sd_url":"https://video.fbcdn.net/sd",
+                        "browser_native_hd_url":"https://video.fbcdn.net/hd"},
+            {"id":"456","browser_native_hd_url":"https://video.fbcdn.net/other"}
+          ]</script>
+          <script>
+            window.fetch = async url => {
+              const quality = url.endsWith('/hd') ? 2 : url.endsWith('/sd') ? 1 : 0;
+              if (quality === 2 && window.failHD) return new Response(null, {status: 403});
+              return new Response(new Uint8Array([0,0,0,12,102,116,121,112,0,0,0,quality]),
+                {headers: {'content-type': 'video/mp4'}});
+            };
+          </script>
+        """
+        with tempfile.TemporaryDirectory() as directory, sync_playwright() as playwright:
+            browser = playwright.chromium.launch(channel="chrome", headless=True)
+            try:
+                page = browser.new_page()
+                page.route("https://web.facebook.com/**", lambda route: route.fulfill(body=html, content_type="text/html"))
+                page.goto("https://web.facebook.com/reel/123/")
+                for quality in (2, 1):
+                    output = Path(directory) / f"{quality}.mp4"
+                    save_video(page, "123", output, "facebook")
+                    self.assertEqual(output.read_bytes()[-1], quality)
+                    page.evaluate("window.failHD = true")
+            finally:
+                browser.close()
+
+    def test_tiktok_short_link_checks_destination(self):
+        target = "https://www.tiktok.com/@user.name/video/123?share=1"
+        expected = ("tiktok", "123", target)
+        self.assertEqual(resolve_link(target), expected)
+        with patch("download.http.client.HTTPSConnection") as factory:
+            response = factory.return_value.getresponse.return_value
+            response.status = 301
+            response.getheader.return_value = target
+            self.assertEqual(resolve_link("https://vt.tiktok.com/ZSGvcTg9A/"), expected)
+            response.getheader.return_value = target.replace("tiktok.com", "tiktok.com.example.org")
+            with self.assertRaises(DownloadError):
+                resolve_link("https://vm.tiktok.com/abc/")
+
+    def test_tiktok_uses_stream_from_matching_post(self):
+        html = """
+          <script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">
+            {"__DEFAULT_SCOPE__":{"webapp.video-detail":{"itemInfo":{"itemStruct":{
+              "id":"123","video":{"bitrateInfo":[{"PlayAddr":{"UrlList":["https://media.example/123"]}}]}
+            }}}}}
+          </script>
+          <script>
+            window.fetch = async url => url === 'https://media.example/123'
+              ? new Response(new Uint8Array([0,0,0,12,102,116,121,112,0,0,0,0]),
+                  {headers: {'content-type': 'video/mp4'}})
+              : new Response(null, {status: 403});
+          </script>
+        """
+        with tempfile.TemporaryDirectory() as directory, sync_playwright() as playwright:
+            browser = playwright.chromium.launch(channel="chrome", headless=True)
+            try:
+                page = browser.new_page()
+                page.route("https://www.tiktok.com/**", lambda route: route.fulfill(body=html, content_type="text/html"))
+                page.goto("https://www.tiktok.com/@user/video/123")
+                self.assertEqual(save_video(page, "123", Path(directory) / "video.mp4", "tiktok"), 12)
+                page.goto("https://www.tiktok.com/@user/video/456")
+                with self.assertRaisesRegex(DownloadError, "đúng ID"):
+                    save_video(page, "456", Path(directory) / "wrong.mp4", "tiktok")
+            finally:
+                browser.close()
+
     def test_rednote_short_link_preserves_share_query_and_checks_destination(self):
         note_id = "6b1e257b0000000015026121"
         link = "http://xhslink.com/o/1U79pZKzmf1"
