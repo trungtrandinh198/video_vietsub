@@ -70,6 +70,11 @@ def download(video_id: str, request: Request):
     return FileResponse(path, media_type="video/mp4", filename=path.name)
 
 
+@router.get("/downloads/{video_id}/preview")
+def preview_video(video_id: str, request: Request):
+    return FileResponse(_video_path(video_id, request), media_type="video/mp4")
+
+
 @router.get("/downloads/{video_id}/thumbnail")
 def thumbnail(video_id: str, request: Request):
     path = _video_path(video_id, request)

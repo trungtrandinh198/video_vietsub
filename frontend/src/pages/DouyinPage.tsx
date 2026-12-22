@@ -17,6 +17,9 @@ export function DouyinPage() {
   const [importing, setImporting] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
   const [videoError, setVideoError] = useState("");
+  const previewDialog = useRef<HTMLDialogElement>(null);
+  const [preview, setPreview] = useState<DouyinVideo | null>(null);
+  const [playbackFailed, setPlaybackFailed] = useState(false);
   const loadVersion = useRef(0);
 
   const load = useCallback(async () => {
@@ -109,7 +112,7 @@ export function DouyinPage() {
         </label>
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <p className="max-w-xl text-xs leading-5 text-slate-500">
-            Tự điều chỉnh theo CPU và RAM, tối đa 5 video cùng lúc. Chỉ tải nội dung bạn có quyền sử dụng.
+            Tự động tải tối đa 5 video cùng lúc. Chỉ tải nội dung bạn có quyền sử dụng.
           </p>
           <button type="submit" className="btn-primary w-full sm:w-auto" disabled={loading || submitting || active(status.status) || !url.trim()}>
             <Icon name="download" className="h-4 w-4" />Tải video
@@ -129,8 +132,6 @@ export function DouyinPage() {
               <div className="flex flex-wrap gap-x-4 gap-y-1 border-t border-slate-100 bg-slate-50 px-3 py-2 text-xs tabular-nums text-slate-600">
                 <span className="font-medium text-indigo-700">Đang chạy: {status.items.filter(item => item.status !== "queued" && active(item.status)).length}</span>
                 <span>Giới hạn tự động: {status.capacity.limit}</span>
-                <span>CPU: {status.capacity.cpu_percent}%</span>
-                <span>RAM khả dụng: {status.capacity.available_gb.toFixed(1)} GB</span>
               </div>
             )}
             <ol className="max-h-72 overflow-y-auto">
@@ -182,12 +183,21 @@ export function DouyinPage() {
           : <ul className="divide-y divide-slate-100">
             {videos.map((video) => (
               <li key={video.id} className="flex items-center gap-3 px-3 py-2 hover:bg-slate-50 sm:px-5">
-                <span className="relative flex h-16 w-12 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-slate-100 text-slate-400 sm:h-12 sm:w-10">
+                <button type="button" aria-label={`Xem video ${video.filename}`} aria-haspopup="dialog"
+                  onClick={() => {
+                    setPlaybackFailed(false);
+                    setPreview(video);
+                    previewDialog.current?.showModal();
+                  }}
+                  className="group relative flex h-16 w-12 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-slate-100 text-slate-400 focus-visible:ring-2 focus-visible:ring-indigo-500 sm:h-12 sm:w-10">
                   <Icon name="film" className="h-5 w-5" />
                   <img key={video.created_at} alt="" loading="lazy" className="absolute inset-0 h-full w-full object-cover"
                     src={`${api.douyinVideoUrl(video.id)}/thumbnail?v=${encodeURIComponent(video.created_at)}`}
                     onError={(event) => { event.currentTarget.hidden = true; }} />
-                </span>
+                  <span className="absolute grid h-6 w-6 place-items-center rounded-full bg-black/50 group-hover:bg-indigo-600">
+                    <svg aria-hidden="true" viewBox="0 0 16 16" className="h-3 w-3 fill-white"><path d="M4 2v12l10-6z" /></svg>
+                  </span>
+                </button>
                 <div className="min-w-0 flex-1 sm:flex sm:items-center sm:gap-3">
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-medium text-slate-900" title={video.filename}>{video.filename}</p>
@@ -218,6 +228,26 @@ export function DouyinPage() {
             ))}
           </ul>}
       </div>
+      <dialog ref={previewDialog} aria-label="Xem video" onClose={() => setPreview(null)}
+        onClick={event => { if (event.target === event.currentTarget) event.currentTarget.close(); }}
+        className="m-auto w-[min(94vw,52rem)] overflow-hidden rounded-xl bg-slate-950 text-white shadow-xl backdrop:bg-black/70">
+        <div className="flex items-center gap-2 pl-4 pr-1">
+          <h2 className="min-w-0 flex-1 truncate text-sm font-medium">{preview?.filename}</h2>
+          <button type="button" aria-label="Đóng video" onClick={() => previewDialog.current?.close()}
+            className="grid h-11 w-11 place-items-center rounded-lg hover:bg-white/10">
+            <Icon name="close" className="h-5 w-5" />
+          </button>
+        </div>
+        {preview && (playbackFailed ? (
+          <p role="alert" className="p-4 text-sm">
+            Không phát được video trong trình duyệt. <a className="underline" href={api.douyinVideoUrl(preview.id)}>Tải về máy</a>
+          </p>
+        ) : (
+          <video key={preview.id} controls playsInline autoPlay onError={() => setPlaybackFailed(true)}
+            className="block max-h-[calc(92dvh-3rem)] w-full bg-black object-contain"
+            src={`${api.douyinVideoUrl(preview.id)}/preview`} />
+        ))}
+      </dialog>
     </section>
   );
 }

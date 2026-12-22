@@ -110,7 +110,7 @@ Nhật ký hoạt động được lưu trong MySQL: tải lên, các bước nh
 
 ## Download Video
 
-Danh sách **Video đã tải** hiển thị ảnh thu nhỏ từ khung hình đầu tiên của mỗi video trong `DATA_DIR/douyin_downloads`. Máy chủ dùng FFmpeg để tạo ảnh khi cần, kể cả với video đã tải trước đó.
+Trong **Video đã tải**, bấm hoặc chạm vào ảnh thu nhỏ để xem video ngay trên trang. Đóng bằng nút ×, phím Esc hoặc chạm bên ngoài. Máy chủ dùng FFmpeg để tạo ảnh thu nhỏ từ khung hình đầu tiên, kể cả với video đã tải trước đó.
 
 Vào **Download Video**, dán một hoặc nhiều link từ Douyin, RedNote, TikTok hoặc Facebook Reels (mỗi link một dòng) rồi bấm **Tải video**. Có thể dán cả nội dung chia sẻ. Máy chủ bỏ qua link trùng trong cùng lần gửi. Nếu một link lỗi, các link tiếp theo vẫn được xử lý.
 

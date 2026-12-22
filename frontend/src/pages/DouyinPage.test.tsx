@@ -39,7 +39,7 @@ test("hiển thị từng link trong hàng đợi khi quay lại trang", async (
   expect(await screen.findByText("Đã xử lý 1/3")).toBeInTheDocument();
   expect(screen.getByText("Đang chạy: 1")).toBeInTheDocument();
   expect(screen.getByText("Giới hạn tự động: 2")).toBeInTheDocument();
-  expect(screen.getByText("RAM khả dụng: 3.2 GB")).toBeInTheDocument();
+  expect(screen.queryByText(/CPU|RAM khả dụng/)).not.toBeInTheDocument();
   const rows = screen.getAllByRole("listitem");
   expect(rows[0]).toHaveTextContent("Lỗi: Video riêng tư");
   expect(rows[1]).toHaveTextContent("https://vt.tiktok.com/b/");

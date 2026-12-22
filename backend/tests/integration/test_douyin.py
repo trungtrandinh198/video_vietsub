@@ -209,6 +209,8 @@ def test_import_download_creates_job_and_keeps_original(data_dir, media, video_i
     original.write_bytes(media["sample"].read_bytes())
     with TestClient(app) as client:
         thumbnail = f"/api/douyin/downloads/{video_id}/thumbnail"
+        playback = f"/api/douyin/downloads/{video_id}/preview"
+        assert client.get(playback).status_code == 401
         assert client.get(thumbnail).status_code == 401
         assert client.post(f"/api/douyin/downloads/{video_id}/import").status_code == 401
         assert client.delete(f"/api/douyin/downloads/{video_id}").status_code == 401
@@ -217,6 +219,11 @@ def test_import_download_creates_job_and_keeps_original(data_dir, media, video_i
         assert client.get(f"/api/douyin/downloads/{video_id}").content == original.read_bytes()
         preview = client.get(thumbnail)
         assert preview.headers["content-type"] == "image/jpeg"
+        segment = client.get(playback, headers={"Range": "bytes=0-31"})
+        assert segment.status_code == 206
+        assert segment.headers["content-type"] == "video/mp4"
+        assert "attachment" not in segment.headers.get("content-disposition", "")
+        assert segment.content == original.read_bytes()[:32]
         assert preview.content.startswith(b"\xff\xd8") and preview.content.endswith(b"\xff\xd9")
         response = client.post(f"/api/douyin/downloads/{video_id}/import")
         assert response.status_code == 201
@@ -230,6 +237,7 @@ def test_import_download_creates_job_and_keeps_original(data_dir, media, video_i
         assert client.delete(f"/api/douyin/downloads/{video_id}").status_code == 204
         assert not original.exists()
         assert client.get(thumbnail).status_code == 404
+        assert client.get(playback).status_code == 404
         assert (data_dir / job["id"] / "input.mp4").read_bytes() == media["sample"].read_bytes()
         assert client.get("/api/douyin/downloads").json() == []
         assert client.get(f"/api/jobs/{job['id']}").status_code == 200
