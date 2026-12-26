@@ -17,6 +17,7 @@ export type Options = {
   mask: Mask; font_size: number; subtitle_bottom_pct?: number; subtitle_source?: Source | "compare";
   subtitle_placement?: SubtitlePlacement | null; translation_mode?: TranslationMode | null; dub_voice?: string;
   dub_background?: DubBackground; dub_background_volume?: number;
+  dub_srt_voice?: string | null;
   models?: Partial<Record<ModelStage, string>>;
   recognition_pending?: { source: RecognitionSource; generation: string; previous_status: JobStatus };
 };
@@ -53,6 +54,7 @@ export type Segment = {
 };
 
 export type DubLine = {
+  delay_ms?: number;
   idx: number; vi: string; speed: number; slot_ms: number; natural_ms: number; voice_ms: number;
   voice?: string;
 };
@@ -184,10 +186,11 @@ export const api = {
   cancelRecognition: (id: string) => request<Job>(`/jobs/${id}/recognize/cancel`, { method: "POST" }),
   renderJob: (id: string, layers: ExportLayers) =>
     request<Job>(`/jobs/${id}/render?subtitles=${layers.subtitles}&logo=${layers.logo}`, { method: "POST" }),
-  dubJob: (id: string, voice: string, background: DubBackground, backgroundVolume: number, cloud: boolean,
+  dubJob: (id: string, voice: string, background: DubBackground, backgroundVolume: number, mode: "local" | "srt" | "lines",
     layers: ExportLayers) =>
     request<Job>(`/jobs/${id}/render?${new URLSearchParams({
-      mode: "dub", voice, background, background_volume: String(backgroundVolume), cloud: String(cloud),
+      mode: "dub", voice, background, background_volume: String(backgroundVolume),
+      cloud: String(mode !== "local"), srt: String(mode === "srt"),
       subtitles: String(layers.subtitles), logo: String(layers.logo),
     })}`, { method: "POST" }),
   patchOptions: (id: string, o: Options) => request<Job>(`/jobs/${id}/options`, json("PATCH", o)),

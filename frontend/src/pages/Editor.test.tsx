@@ -468,7 +468,7 @@ test("xuất gộp mặc định và chỉ tự tải một lần khi có MP4 ho
     expect(screen.getByLabelText(label)).toBeChecked();
   }
   await userEvent.click(screen.getByTestId("render-button"));
-  expect(submit).toHaveBeenCalledWith("clip", "Thiện Minh", "separate", 25, false, layers);
+  expect(submit).toHaveBeenCalledWith("clip", "Thiện Minh", "separate", 25, "local", layers);
   expect(download).not.toHaveBeenCalled();
   getJob.mockResolvedValue({ ...ready, status: "done", outputs: ["mp4", "dub"],
     options: { ...ready.options, dub_layers: layers, render_layers: layers, render_mode: "dub",
@@ -495,12 +495,13 @@ test("đổi giọng cũ không có trên Cloud trước khi gửi yêu cầu l�
   const exportDub = vi.spyOn(api, "dubJob").mockResolvedValue(ready);
   openEditor();
   const button = await screen.findByRole("button", { name: "Xuất & tải MP4" });
-  expect(screen.getByText(/VieNeu Cloud v4.*tính phí/)).toBeVisible();
+  expect(screen.getByText(/VieNeu Cloud v4.*tính phí/i)).toBeVisible();
+  expect(screen.getByLabelText("Cách lồng tiếng")).toHaveValue("srt");
   expect(button).toBeDisabled();
   await userEvent.type(screen.getByLabelText("Giọng lồng tiếng"), "duyen");
   await userEvent.click(screen.getByRole("option", { name: /Duyên Hà My/ }));
   await userEvent.click(button);
-  expect(exportDub).toHaveBeenCalledWith("clip", "Duyên Hà My", "separate", 25, true, { subtitles: true, logo: false });
+  expect(exportDub).toHaveBeenCalledWith("clip", "Duyên Hà My", "separate", 25, "srt", { subtitles: true, logo: false });
 });
 
 test("chọn giọng và lưu câu đã sửa trước khi xuất riêng bản lồng tiếng", async () => {
@@ -527,7 +528,7 @@ test("chọn giọng và lưu câu đã sửa trước khi xuất riêng bản l
   vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
   await userEvent.click(screen.getByRole("button", { name: "Xuất & tải MP4" }));
   expect(save).toHaveBeenCalledWith("clip", [{ ...line, vi: "Chào bạn" }]);
-  expect(exportDub).toHaveBeenCalledWith("clip", "Ngọc Trân", "separate", 25, false, { subtitles: false, logo: false });
+  expect(exportDub).toHaveBeenCalledWith("clip", "Ngọc Trân", "separate", 25, "local", { subtitles: false, logo: false });
   expect(save.mock.invocationCallOrder[0]).toBeLessThan(exportDub.mock.invocationCallOrder[0]);
   expect(await screen.findByRole("link", { name: "Tải MP4 lồng tiếng" }))
     .toHaveAttribute("href", "/api/jobs/clip/download?type=dub");
@@ -657,7 +658,7 @@ test("nhắc áp dụng lồng tiếng khi bản cũ bị xóa vì đổi tốc 
   getJob.mockResolvedValue({ ...base, outputs: ["mp4", "dub"] });
   vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
   await userEvent.click(screen.getByTestId("render-button"));
-  expect(exportDub).toHaveBeenCalledWith("clip", "Ngọc Trân", "duck", 40, false, { subtitles: true, logo: false });
+  expect(exportDub).toHaveBeenCalledWith("clip", "Ngọc Trân", "duck", 40, "local", { subtitles: true, logo: false });
   expect(save).not.toHaveBeenCalled();
 
   const video = container.querySelector("video")!;

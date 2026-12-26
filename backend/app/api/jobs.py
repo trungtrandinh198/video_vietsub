@@ -320,7 +320,7 @@ def cancel_recognition(job_id: str, request: Request, db: Session = Depends(get_
 
 @router.post("/jobs/{job_id}/render", response_model=JobOut, status_code=202)
 def render_job(job_id: str, request: Request, mode: Literal["subtitle", "dub"] = "subtitle",
-               cloud: bool = False, subtitles: bool | None = None, logo: bool | None = None,
+               cloud: bool = False, srt: bool = True, subtitles: bool | None = None, logo: bool | None = None,
                voice: str | None = None, background: Literal["separate", "duck", "none"] | None = None,
                background_volume: int | None = Query(None, ge=0, le=100), db: Session = Depends(get_db)):
     job = get_job_or_404(db, job_id)
@@ -346,6 +346,9 @@ def render_job(job_id: str, request: Request, mode: Literal["subtitle", "dub"] =
             raise AppError("BAD_VOICE", "Hãy chọn lại giọng lồng tiếng phù hợp.", 422)
         options["models"] = {**options.get("models", {}), "tts": vieneu_cloud.MODEL_ID if cloud else "vieneu-turbo"}
         options["dub_voice"] = selected_voice
+        options["dub_srt_voice"] = (
+            request.app.state.model_manager.cloud.srt_voice_id(selected_voice) if cloud and srt else None
+        )
         if background is not None:
             options["dub_background"] = background
         if background_volume is not None:

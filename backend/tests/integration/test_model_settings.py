@@ -1,4 +1,6 @@
+import io
 import json
+import wave
 
 import httpx
 import pytest
@@ -462,14 +464,24 @@ def test_cloud_invalid_key_does_not_expose_provider_response_or_enable_cloud(dat
         assert c.put("/api/model-settings/defaults", json={"models": ["vieneu-v4"]}).status_code == 422
 
 
-def test_cloud_dubbing_existing_job_and_cache(data_dir, media, monkeypatch):
+@pytest.mark.parametrize("whole", [True, False])
+def test_cloud_dubbing_existing_job_and_cache(data_dir, media, monkeypatch, whole):
     monkeypatch.setenv("VIENEU_KEY", "test-only-key")
     app = create_app(Settings(), start_worker=False)
     monkeypatch.setattr(app.state.model_manager, "tags", lambda: ({}, None))
     monkeypatch.setattr("app.pipeline.dub.synthesize", lambda *_: pytest.fail("local TTS called"))
     calls = []
+    downloads = []
 
     def handle(_transport, req):
+        if req.url.host == "audio.example.org":
+            assert "authorization" not in req.headers
+            downloads.append(req.url.path)
+            audio = io.BytesIO()
+            with wave.open(audio, "wb") as wav:
+                wav.setparams((1, 2, 48000, 0, "NONE", "not compressed"))
+                wav.writeframes(b"\x10\x20" * 240000)
+            return httpx.Response(200, content=audio.getvalue())
         assert req.url.host == "api.vieneu.io"
         assert req.headers["authorization"] == "Bearer test-only-key"
         if req.url.path == "/api/v1/audio/voices":
@@ -477,9 +489,24 @@ def test_cloud_dubbing_existing_job_and_cache(data_dir, media, monkeypatch):
         if req.url.path == "/api/v1/voices":
             assert req.url.params["engine"] == "v4"
             return httpx.Response(200, json={"voices": [
-                {"engine": "v4", "name": "Duyên Hà My", "description": "Nữ"},
-                {"engine": "v4", "name": "Thiện Minh", "description": "Nam"},
+                {"engine": "v4", "id": "duyen-ha-my", "name": "Duyên Hà My", "description": "Nữ"},
+                {"engine": "v4", "id": "thien-minh", "name": "Thiện Minh", "description": "Nam"},
             ]})
+        if whole:
+            assert req.url.path == "/api/v1/srt" and req.method == "POST"
+            form = req.read().decode()
+            assert 'name="voiceId"\r\n\r\nthien-minh' in form
+            assert 'name="file"; filename="video.srt"' in form
+            assert form.count(" --> ") == 2 and "Xin chào" in form and "Tạm biệt" in form and "Bỏ qua" not in form
+            calls.append("srt")
+            return httpx.Response(201, json={
+                "success": True, "cuesCount": 2, "audioUrl": "https://audio.example.org/track.wav",
+                "placements": [
+                    {"index": i, "scheduledStartMs": row["start_ms"], "actualStartMs": row["start_ms"] + 40,
+                     "durationMs": 500, "windowMs": row["end_ms"] - row["start_ms"], "speed": 1.2}
+                    for i, row in enumerate((rows[0], rows[2]), 1)
+                ],
+            })
         assert req.url.path == "/api/v1/audio/speech" and req.method == "POST"
         body = json.loads(req.content)
         assert body["model"] == "vieneu-v4" and body["response_format"] == "pcm"
@@ -507,14 +534,25 @@ def test_cloud_dubbing_existing_job_and_cache(data_dir, media, monkeypatch):
         rows = c.get(f"{url}/segments").json()
         for row in rows:
             row["vi"] = "Xin chào"
+        if whole:
+            rows[1].update(vi="Bỏ qua", excluded=True)
+            rows[2]["vi"] = "Tạm biệt"
         assert c.put(f"{url}/segments", json=rows).is_success
         assert c.post(f"{url}/render?mode=dub").status_code == 409
-        for _ in range(2):
-            assert c.post(f"{url}/render?mode=dub&cloud=true&background=none").status_code == 202
+        for background in ("none", "duck"):
+            mode = "" if whole else "&srt=false"
+            assert c.post(f"{url}/render?mode=dub&cloud=true&background={background}{mode}").status_code == 202
             while worker.run_once():
                 pass
-            assert c.get(url).json()["outputs"] == ["dub"]
-        assert calls == [("Thiện Minh", "Xin chào")]
+            result = c.get(url).json()
+            assert result["status"] == "done" and result["outputs"] == ["dub"], result["error"]
+        if whole:
+            assert calls == ["srt"] and downloads == ["/track.wav"]
+            lines = c.get(f"{url}/dub-report").json()["lines"]
+            assert [line["idx"] for line in lines] == [0, 2]
+            assert lines[1]["start_ms"] == rows[2]["start_ms"] + 40
+        else:
+            assert calls == [("Thiện Minh", "Xin chào")]
 
 
 def test_install_test_and_activate_preserve_already_queued_video(data_dir, media, monkeypatch):

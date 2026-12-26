@@ -38,6 +38,7 @@ export function Editor() {
   const [logoDraft, setLogoDraft] = useState<string | null>(null);
   const [placementDraft, setPlacementDraft] = useState<SubtitlePlacement | null>(null);
   const [voiceDraft, setVoiceDraft] = useState<string | null>(null);
+  const [wholeVideo, setWholeVideo] = useState(true);
   const [dubLines, setDubLines] = useState<Record<number, DubLine>>({});
   const [dubUsed, setDubUsed] = useState<Omit<DubReport, "lines"> | null>(null);
   const [backgroundDraft, setBackgroundDraft] = useState<DubBackground | null>(null);
@@ -68,6 +69,8 @@ export function Editor() {
   const voice = voiceDraft ?? job?.options.dub_voice ?? job?.default_dub_voice ?? "";
   const voiceChoices = useMemo(() => voiceOptions(job?.dub_voices), [job?.dub_voices]);
   const missingVoice = !Object.hasOwn(job?.dub_voices ?? {}, voice);
+  const useSrt = !!job?.dub_cloud && wholeVideo;
+  const unsupportedVoice = useSrt && voice.startsWith("clone_");
   const background = backgroundDraft ?? job?.options.dub_background ?? "separate";
   const backgroundVolume = volumeDraft ?? job?.options.dub_background_volume ?? DEFAULT_DUB_BACKGROUND_VOLUME;
   const busy = saving || exporting || recognizing || translatingIdx !== null;
@@ -82,7 +85,7 @@ export function Editor() {
   const layers = { subtitles: includeSubs, logo: includeLogo && !!logo };
   const hasTranslation = segs.some((s) => !s.excluded && s.vi.trim());
   const firstTranslation = !segs.some((s) => s.vi.trim());
-  const canExport = includeDub ? !missingVoice && hasTranslation : includeSubs ? hasTranslation : layers.logo;
+  const canExport = includeDub ? !missingVoice && !unsupportedVoice && hasTranslation : includeSubs ? hasTranslation : layers.logo;
   const logoDirty = logo !== savedLogo;
   const dirty = segmentsDirty || positionDirty || placementDirty || logoDirty;
   const active = editable ? activeIndex(segs, timeMs) : -1;
@@ -94,6 +97,7 @@ export function Editor() {
       if (canEdit(j) && loadedFor.current !== id) {
         loadedFor.current = id;
         setTranslationMode(j.options.translation_mode ?? "separate");
+        setWholeVideo(j.options.models?.tts !== "vieneu-v4" || j.options.dub_srt_voice !== null);
         setIncludeDub(!j.options.render_layers || j.options.render_mode === "dub");
         setIncludeSubs(j.options.render_layers?.subtitles ?? true);
         setIncludeLogo(j.options.render_layers?.logo ?? true);
@@ -172,7 +176,7 @@ export function Editor() {
   }, [editable, hasDub, id, job?.updated_at]);
   const dubChangedLines = segs.filter((s) => {
     const line = dubLines[s.idx];
-    return line && (line.vi !== s.vi || (s.dub_speed ?? 1) !== line.speed);
+    return line && (line.vi !== s.vi || (!useSrt && (s.dub_speed ?? 1) !== line.speed));
   }).length;
   const dubVoiceChangedLines = segs.filter((s) => {
     const line = dubLines[s.idx];
@@ -196,9 +200,12 @@ export function Editor() {
   const downloads = job?.outputs ?? [];
   const selectedKind = includeDub ? "dub" : "mp4";
   const savedLayers = includeDub ? job?.options.dub_layers : job?.options.mp4_layers;
+  const delayedLines = Object.values(dubLines).filter(line => (line.delay_ms ?? 0) > 0).length;
   const canDownload = !!job && job.status !== "failed" && !dirty && downloads.includes(selectedKind)
     && savedLayers?.subtitles === layers.subtitles && savedLayers.logo === layers.logo
-    && (!includeDub || (voice === job.options.dub_voice && background === job.options.dub_background
+    && (!includeDub || (useSrt === !!job.options.dub_srt_voice
+      && !!job.dub_cloud === (job.options.models?.tts === "vieneu-v4")
+      && voice === job.options.dub_voice && background === job.options.dub_background
       && backgroundVolume === job.options.dub_background_volume));
   const hasExport = downloads.length > 0 || job?.options.mp4_layers || job?.options.dub_layers;
   const lastDownload = canDownload ? selectedKind : downloads.includes(lastKind) ? lastKind : downloads[0];
@@ -342,7 +349,7 @@ export function Editor() {
     try {
       if (dirty && !(await save(true))) return;
       const queued = await (includeDub
-        ? api.dubJob(id, voice, background, backgroundVolume, !!job?.dub_cloud, layers)
+        ? api.dubJob(id, voice, background, backgroundVolume, useSrt ? "srt" : job?.dub_cloud ? "lines" : "local", layers)
         : api.renderJob(id, layers));
       pendingRender.current = { id, kind: includeDub ? "dub" : "mp4", preview };
       setJob(queued);
@@ -522,9 +529,27 @@ export function Editor() {
                 </p> : !includeDub && <p className="w-full text-xs text-slate-600">
                   {canExport ? "Giữ âm thanh gốc, không tạo giọng." : "Chọn ít nhất một mục để xuất MP4."}
                 </p>}
-                {includeDub && job.dub_cloud && <p className="w-full text-xs text-slate-600">
-                  VieNeu Cloud v4 · Lời thoại chưa có trong bộ nhớ đệm được gửi đến VieNeu và tính phí theo ký tự.
-                </p>}
+                {includeDub && job.dub_cloud && <>
+                  <label className="flex w-full flex-wrap items-center gap-2 text-xs font-medium">
+                    Cách lồng tiếng
+                    <select className="field py-1.5" disabled={busy} value={wholeVideo ? "srt" : "lines"}
+                      onChange={e => { setWholeVideo(e.target.value === "srt"); setPreviewDub(false); }}>
+                      <option value="srt">Toàn bộ video (SRT)</option>
+                      <option value="lines">Từng câu</option>
+                    </select>
+                  </label>
+                  <p className="w-full text-xs text-slate-600">
+                    VieNeu Cloud v4 · Tính phí theo ký tự. {useSrt
+                      ? "Gửi toàn bộ SRT một lần, tự căn tốc độ. Đổi lời, mốc thời gian hoặc giọng sẽ tạo lại cả bản nếu chưa có trong bộ nhớ đệm."
+                      : "Chỉ gửi các câu chưa có trong bộ nhớ đệm. Hỗ trợ chỉnh tốc độ từng câu."}
+                  </p>
+                  {unsupportedVoice && <p role="alert" className="text-xs text-amber-700">
+                    Giọng nhân bản chỉ hỗ trợ Từng câu. Hãy đổi chế độ hoặc chọn giọng thư viện.
+                  </p>}
+                  {useSrt && dubAvailable && delayedLines > 0 && <p className="text-xs text-amber-700">
+                    {delayedLines} dòng bắt đầu trễ do lời đọc trước đó quá dài.
+                  </p>}
+                </>}
                 {lastDownload && (
                   <div className="flex w-full flex-wrap items-center gap-2 text-xs">
                     <a data-testid={`download-${lastDownload}`} href={api.downloadUrl(id, lastDownload)}
@@ -667,7 +692,7 @@ export function Editor() {
               <SubtitleTable segments={segs} activeIdx={segs[active]?.idx ?? -1} disabled={busy}
                 translatingIdx={translatingIdx === "all" ? null : translatingIdx}
                 onTranslate={translateLine} onChange={edit} onSelect={select}
-                dubLines={dubLines} onDubSpeed={setDubSpeed} timeDrafts={timeDrafts}
+                dubLines={dubLines} onDubSpeed={useSrt ? undefined : setDubSpeed} timeDrafts={timeDrafts}
                 onTimeChange={editTime} onUseCurrentTime={(idx, field) => editTime(idx, field, fmtTime(timeMs))}
                 onExclude={exclude} defaultVoice={voice} />
               </div>

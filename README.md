@@ -203,7 +203,10 @@ Bấm **Giọng lồng tiếng** để tìm theo tên, vùng miền hoặc mô t
 
 Mặc định tạo giọng trên máy. Để dùng [VieNeu Cloud](https://docs.vieneu.io/llms.txt), đặt `VIENEU_KEY` trong `backend/.env`, khởi động lại rồi vào **Cài đặt → Lồng tiếng Việt → VieNeu Cloud v4 → Kiểm tra kết nối → Dùng mặc định**. Kiểm tra chỉ truy vấn danh mục giọng, không tạo lời đọc. Chọn lại **VieNeu-TTS v3 Turbo** để dùng máy local. Riêng nguồn lồng tiếng áp dụng cho lần tạo tiếp theo trên cả video cũ; mở lại trình sửa sau khi đổi. Bản đang xuất giữ nguồn đã chọn.
 
-Khi tạo MP4 lồng tiếng, máy chủ gửi từng câu tiếng Việt cần đọc và giọng đã chọn đến `https://api.vieneu.io/api/v1/audio/speech` qua HTTPS, **tính phí theo ký tự**. Không gửi video hoặc âm thanh gốc. Danh mục v4 lấy từ API; chọn lại nếu giọng cũ không còn được hỗ trợ. Câu đã tạo được lưu riêng theo video, nguồn giọng, giọng và nội dung. Nếu API lỗi, ứng dụng báo lỗi, không tự chuyển sang model local. Nhận dạng, dịch, tách nền và ghép video vẫn chạy như trước; chọn giảm âm nền hoặc tắt âm gốc nếu không muốn chạy model tách nền.
+Trong trình chỉnh sửa, bật **Lồng tiếng** và chọn **Cách lồng tiếng**. VieNeu Cloud tính phí theo ký tự, không nhận video hoặc âm thanh gốc. Nếu API lỗi, ứng dụng báo lỗi, không tự gửi lại theo cách khác.
+
+- **Toàn bộ video (SRT)** (mặc định): gửi một tệp gồm các câu tiếng Việt cần đọc và mốc thời gian tới `POST /api/v1/srt`, sau đó tải một WAV để ghép vào video. Chỉ dùng giọng thư viện, tối đa 50.000 ký tự và 10 MB; khóa thử nghiệm tối đa 100 từ. VieNeu tự chỉnh tốc độ, có thể đẩy câu sau trễ nếu câu trước quá dài. Ứng dụng báo số dòng trễ. WAV được lưu theo video, giọng và nội dung SRT; đổi logo, vị trí chữ hoặc nhạc nền không tạo lại giọng. Sửa lời, thời gian hoặc đổi giọng có thể tính phí lại toàn bộ.
+- **Từng câu**: dùng `POST /api/v1/audio/speech` và lưu từng câu riêng. Chọn chế độ này cho giọng nhân bản, chỉnh tốc độ từng dòng hoặc khi muốn tận dụng các câu đã tạo trước đây.
 
 ## Chỉnh vị trí phụ đề
 
