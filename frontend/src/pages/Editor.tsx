@@ -336,12 +336,7 @@ export function Editor() {
   }
 
   async function render(preview = false) {
-    if (busy) return;
-    if (!preview && canDownload) {
-      downloadVideo(id, selectedKind);
-      return;
-    }
-    if (!canExport) return;
+    if (busy || !canExport) return;
     setExporting(true);
     setError("");
     try {
@@ -516,7 +511,8 @@ export function Editor() {
                     onChange={(e) => { setIncludeLogo(e.target.checked); setPreviewDub(false); }} />
                     <Icon name="text" className="hidden size-4 sm:block" />Logo</label>
                 </fieldset>
-                <button data-testid="render-button" disabled={busy || (!canDownload && !canExport)} onClick={() => render()}
+                <button data-testid="render-button" disabled={busy || (!canDownload && !canExport)}
+                  onClick={() => canDownload ? downloadVideo(id, selectedKind) : render()}
                   className="btn-primary ml-auto py-2"><Icon name="download" className="size-4" />
                   {canDownload ? "Tải MP4" : hasExport ? "Xuất lại & tải MP4" : "Xuất & tải MP4"}
                 </button>
@@ -535,6 +531,12 @@ export function Editor() {
                       className="inline-flex items-center gap-1.5 font-semibold text-emerald-700 hover:underline">
                       <Icon name="download" className="size-4" />{downloadLabel(lastDownload, job.options)}
                       {!canDownload && " (bản đã xuất)"}</a>
+                    {canDownload && includeSubs && (
+                      <button type="button" disabled={busy || !canExport} onClick={() => render()}
+                        className="font-semibold text-indigo-700 underline disabled:opacity-50">
+                        Xuất lại với nền phụ đề
+                      </button>
+                    )}
                     {downloads.length > 1 && <Link to={`/jobs/${id}/details`} className="text-xs text-indigo-700 underline">
                       Xem các bản khác
                     </Link>}

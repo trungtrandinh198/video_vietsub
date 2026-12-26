@@ -402,6 +402,21 @@ test("mở lại video và tải đúng bản đã xuất mà không tạo lại
   expect(download.mock.instances[1]).toHaveAttribute("href", "/api/jobs/clip/download?type=mp4");
   expect(dub).not.toHaveBeenCalled();
   expect(mp4).not.toHaveBeenCalled();
+  mp4.mockResolvedValue({ ...job, status: "render_queued" });
+  await userEvent.click(screen.getByRole("button", { name: "Xuất lại với nền phụ đề" }));
+  expect(mp4).toHaveBeenCalledWith("clip", layers);
+});
+
+test("sửa phụ đề thì phải xuất lại thay vì tải bản đã lưu", async () => {
+  const layers = { subtitles: true, logo: false };
+  vi.spyOn(api, "getJob").mockResolvedValue({ ...job, status: "done", outputs: ["mp4"],
+    options: { ...job.options, render_mode: "subtitle", render_layers: layers, mp4_layers: layers } });
+  vi.spyOn(api, "listGlossary").mockResolvedValue([]);
+  vi.spyOn(api, "getSegments").mockResolvedValue([
+    { idx: 0, start_ms: 0, end_ms: 1000, zh: "", vi: "Chào", edited: false },
+  ]);
+  openEditor();
+  await screen.findByTestId("segment-row");
   fireEvent.change(screen.getByTestId("vi-input"), { target: { value: "Chào bạn" } });
   expect(screen.getByRole("button", { name: "Xuất lại & tải MP4" })).toBeEnabled();
 });

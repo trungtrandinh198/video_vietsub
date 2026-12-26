@@ -211,7 +211,7 @@ Trong bảng phụ đề, sửa trực tiếp **Bắt đầu** và **Kết thúc
 
 Trong trình chỉnh sửa, mở **Nhận dạng lại nội dung / tạo lại SRT**, chọn lời thoại (ASR), chữ trên video (OCR) hoặc cả hai, rồi bấm **Nhận dạng lại**. Lưu bản nháp trước khi chạy. Ứng dụng nhận dạng lại từ video gốc, không tự dịch. Nếu chọn cả hai, xem và chọn bản cần dùng. Sau khi hoàn tất, nội dung, mốc thời gian và bản dịch hiện tại được thay bằng bản nhận dạng mới; chọn dịch hoặc dán SRT rồi lưu. MP4 cũ không còn khả dụng, cần xuất lại. Nếu nhận dạng lỗi hoặc đang chọn nguồn, có thể hủy để giữ bản cũ.
 
-Trong trang duyệt, bật **Thêm phụ đề**, phát video hoặc bấm vào một dòng phụ đề để xem bản dịch tiếng Việt ngay tại đoạn đó. Kéo thanh **Vị trí phụ đề** bên dưới video để chỉnh vị trí; giá trị càng lớn thì chữ càng lên cao. Bấm **Lưu** để giữ vị trí theo từng video, hoặc **Xuất & tải MP4** để tự lưu và xuất MP4. Nếu MP4 đã xuất trước đó, hãy xuất lại để áp dụng vị trí mới. File SRT không lưu vị trí hiển thị.
+Trong trang duyệt, bật **Thêm phụ đề**, phát video hoặc bấm vào một dòng phụ đề để xem bản dịch tiếng Việt ngay tại đoạn đó. Phụ đề trên bản xem trước và MP4 có nền đen 60%. Với MP4 cũ chưa có nền, bấm **Xuất lại với nền phụ đề** một lần thay vì **Tải MP4**. Kéo thanh **Vị trí phụ đề** bên dưới video để chỉnh vị trí; giá trị càng lớn thì chữ càng lên cao. Bấm **Lưu** để giữ vị trí theo từng video, hoặc **Xuất & tải MP4** để tự lưu và xuất MP4. Nếu MP4 đã xuất trước đó, hãy xuất lại để áp dụng vị trí mới. File SRT không lưu vị trí hay nền chữ.
 
 Chọn **Cách dịch** ngay cạnh nút **Dịch tất cả** trong trình chỉnh sửa:
 

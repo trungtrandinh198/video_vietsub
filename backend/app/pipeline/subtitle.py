@@ -46,7 +46,7 @@ def watermark_event(text: str, info: dict) -> str:
     width, height = info["width"], info["height"]
     size = max(1, round(min(width * 0.038, height * 0.05, width * 0.94 / len(text))))
     return (
-        f"Dialogue: 2,0:00:00.00,{_ass_time(info['duration_ms'])},Default,,0,{round(width * 0.03)},"
+        f"Dialogue: 2,0:00:00.00,{_ass_time(info['duration_ms'])},Overlay,,0,{round(width * 0.03)},"
         rf"{round(height * 0.03)},,{{\an9\fs{size}"
         rf"\bord0\shad0\1c&HFFFFFF&\1a&H80&}}{_ass_escape(text)}" + "\n"
     )
@@ -73,8 +73,11 @@ def to_ass(
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
         "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, "
         "Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
-        f"Style: Default,{font_name},{size},&H00FFFFFF,&H000000FF,&H00000000,&H64000000,"
-        f"0,0,0,0,100,100,0,0,1,{max(1, round(size / 14))},0,2,20,20,{margin_v},1\n\n"
+        # BorderStyle 3 uses OutlineColour as the box; ASS alpha 0x66 is 60% opaque.
+        f"Style: Default,{font_name},{size},&H00FFFFFF,&H000000FF,&H66000000,&H64000000,"
+        f"0,0,0,0,100,100,0,0,3,{max(1, round(size / 14))},0,2,20,20,{margin_v},1\n"
+        f"Style: Overlay,{font_name},{size},&H00FFFFFF,&H000000FF,&H00000000,&H64000000,"
+        f"0,0,0,0,100,100,0,0,1,0,0,2,20,20,{margin_v},1\n\n"
         "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
     )
     lines = []
@@ -112,7 +115,7 @@ def _tracked_dialogue(
         bottom = min(height, round((box.y + box.height + 0.015) * height))
         w, h = right - left, bottom - top
         lines.append(
-            f"Dialogue: 0,{_ass_time(start)},{_ass_time(end)},Default,,0,0,0,,"
+            f"Dialogue: 0,{_ass_time(start)},{_ass_time(end)},Overlay,,0,0,0,,"
             rf"{{\an7\pos({left},{top})\bord0\shad0\1c&H000000&\p1}}m 0 0 l {w} 0 {w} {h} 0 {h}{{\p0}}"
         )
         x = round(min(0.75, max(0.25, box.x + box.width / 2)) * width)

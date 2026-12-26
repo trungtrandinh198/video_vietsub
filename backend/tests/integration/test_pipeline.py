@@ -44,6 +44,22 @@ def test_i3_render(media, tmp_path, mask):
     assert "Xin chào" in (tmp_path / "vi.srt").read_text(encoding="utf-8")
 
 
+def test_caption_background_matches_preview_without_darkening_logo(tmp_path):
+    from app.pipeline.subtitle import to_ass, watermark_event
+
+    ass = to_ass([Segment(0, 0, 1000, "", "Xin chào các bạn")], 320, 240)
+    ass += watermark_event("Logo", {"width": 320, "height": 240, "duration_ms": 1000})
+    (tmp_path / "vi.ass").write_text(ass, encoding="utf-8")
+    frame = subprocess.run(
+        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=white:s=320x240",
+         "-vf", "ass=vi.ass", "-frames:v", "1", "-pix_fmt", "gray", "-f", "rawvideo", "-"],
+        cwd=tmp_path, capture_output=True, check=True,
+    ).stdout
+    assert min(frame[:320 * 120]) >= 250
+    # 60% black over white leaves 40% brightness (102/255).
+    assert sum(97 <= pixel <= 107 for pixel in frame[320 * 120:]) > 500
+
+
 def test_encoder_fallback_and_cpu_override(monkeypatch):
     monkeypatch.setattr(render.sys, "platform", "darwin")
     attempts = []
