@@ -174,7 +174,7 @@ test("hiện bản dịch khi tải xong phụ đề tại vị trí video đang
   expect(screen.queryByTestId("caption-overlay")).not.toBeInTheDocument();
 });
 
-test("xem trước logo mới và lưu trước khi xuất, ẩn bản lồng tiếng cũ", async () => {
+test("xem trước logo mới và lưu trước khi xuất, vẫn tải được bản lồng tiếng cũ", async () => {
   const ready: Job = { ...job, outputs: ["dub"], options: { ...job.options, watermark: "Logo cũ" } };
   vi.spyOn(api, "getJob").mockResolvedValue(ready);
   vi.spyOn(api, "listGlossary").mockResolvedValue([]);
@@ -186,7 +186,8 @@ test("xem trước logo mới và lưu trước khi xuất, ẩn bản lồng ti
   expect(input).toHaveValue("Logo cũ");
   fireEvent.change(input, { target: { value: "Logo mới" } });
   expect(screen.getByText("Logo mới")).toBeVisible();
-  expect(screen.queryByRole("link", { name: "Tải MP4 lồng tiếng" })).not.toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Tải MP4 lồng tiếng (bản đã xuất)" }))
+    .toHaveAttribute("href", "/api/jobs/clip/download?type=dub");
   await userEvent.click(screen.getByLabelText("Thêm lồng tiếng"));
   await userEvent.click(screen.getByLabelText("Thêm phụ đề"));
   await userEvent.click(screen.getByTestId("render-button"));
@@ -376,6 +377,35 @@ test("tìm giọng không dấu và nhớ riêng từng nguồn, ưu tiên giọ
   expect(await screen.findByLabelText("Giọng lồng tiếng")).toHaveValue("Thiện Minh");
 });
 
+test("mở lại video và tải đúng bản đã xuất mà không tạo lại MP4 hoặc giọng", async () => {
+  const layers = { subtitles: true, logo: false };
+  vi.spyOn(api, "getJob").mockResolvedValue({
+    ...job, status: "done", outputs: ["mp4", "dub"], dub_voices: { "Thiện Minh": "Nam" },
+    options: { ...job.options, render_mode: "dub", render_layers: layers, dub_layers: layers,
+      mp4_layers: layers, dub_voice: "Thiện Minh", dub_background: "separate", dub_background_volume: 25 },
+  });
+  vi.spyOn(api, "getSegments").mockResolvedValue([
+    { idx: 0, start_ms: 0, end_ms: 1000, zh: "", vi: "Chào", edited: false },
+  ]);
+  vi.spyOn(api, "listGlossary").mockResolvedValue([]);
+  const dub = vi.spyOn(api, "dubJob");
+  const mp4 = vi.spyOn(api, "renderJob");
+  const download = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  openEditor();
+  await screen.findByTestId("segment-row");
+  await userEvent.click(screen.getByRole("button", { name: "Tải MP4" }));
+  expect(download.mock.instances[0]).toHaveAttribute("href", "/api/jobs/clip/download?type=dub");
+  await userEvent.selectOptions(screen.getByLabelText("Âm thanh nền"), "duck");
+  expect(screen.getByRole("button", { name: "Xuất lại & tải MP4" })).toBeEnabled();
+  await userEvent.click(screen.getByLabelText("Thêm lồng tiếng"));
+  await userEvent.click(screen.getByRole("button", { name: "Tải MP4" }));
+  expect(download.mock.instances[1]).toHaveAttribute("href", "/api/jobs/clip/download?type=mp4");
+  expect(dub).not.toHaveBeenCalled();
+  expect(mp4).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByTestId("vi-input"), { target: { value: "Chào bạn" } });
+  expect(screen.getByRole("button", { name: "Xuất lại & tải MP4" })).toBeEnabled();
+});
+
 test("tạo để nghe thử không tự tải, dùng lại MP4 đến khi đổi lớp xuất", async () => {
   const ready: Job = { ...job, default_dub_voice: "Thiện Minh", dub_voices: { "Thiện Minh": "Nam" } };
   vi.spyOn(api, "getJob").mockResolvedValue(ready);
@@ -426,7 +456,8 @@ test("xuất gộp mặc định và chỉ tự tải một lần khi có MP4 ho
   expect(submit).toHaveBeenCalledWith("clip", "Thiện Minh", "separate", 25, false, layers);
   expect(download).not.toHaveBeenCalled();
   getJob.mockResolvedValue({ ...ready, status: "done", outputs: ["mp4", "dub"],
-    options: { ...ready.options, dub_layers: layers, render_layers: layers, render_mode: "dub" } });
+    options: { ...ready.options, dub_layers: layers, render_layers: layers, render_mode: "dub",
+      dub_voice: "Thiện Minh", dub_background: "separate", dub_background_volume: 25 } });
   const link = await screen.findByRole("link", { name: "Tải MP4 phụ đề + lồng tiếng + logo" }, { timeout: 3500 });
   expect(download).toHaveBeenCalledTimes(1);
   expect(download.mock.instances[0]).toHaveAttribute("href", link.getAttribute("href"));
@@ -467,7 +498,8 @@ test("chọn giọng và lưu câu đã sửa trước khi xuất riêng bản l
   vi.spyOn(api, "getSegments").mockResolvedValue([line]);
   const save = vi.spyOn(api, "putSegments").mockImplementation(async (_, segments) => segments);
   const exportDub = vi.spyOn(api, "dubJob").mockResolvedValue({
-    ...ready, status: "done", outputs: ["dub"], options: { ...ready.options, dub_voice: "Ngọc Trân" },
+    ...ready, status: "done", outputs: ["dub"], options: { ...ready.options, dub_voice: "Ngọc Trân",
+      dub_background: "separate", dub_background_volume: 25, dub_layers: { subtitles: false, logo: false } },
   });
 
   openEditor();
@@ -579,7 +611,7 @@ test("báo câu lồng tiếng bị đè và tăng tốc riêng dòng đó cho v
   expect(screen.getByRole("spinbutton", { name: "Tốc độ đọc dòng 1" })).toHaveValue(1.7);
   expect(screen.getByText("Tạo lại MP4 lồng tiếng để áp dụng.")).toBeVisible();
   vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
-  await userEvent.click(screen.getByRole("button", { name: "Xuất & tải MP4" }));
+  await userEvent.click(screen.getByRole("button", { name: "Xuất lại & tải MP4" }));
   expect(save).toHaveBeenCalledWith("clip", [{ ...line, dub_speed: 1.7 }]);
   expect(exportDub).toHaveBeenCalled();
 

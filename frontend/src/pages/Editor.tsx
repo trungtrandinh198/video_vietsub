@@ -48,7 +48,6 @@ export function Editor() {
   const [includeSubs, setIncludeSubs] = useState(true);
   const [includeLogo, setIncludeLogo] = useState(true);
   const pendingRender = useRef<{ id: string; kind: "mp4" | "dub"; preview: boolean } | null>(null);
-  const [preparedDub, setPreparedDub] = useState<Job | null>(null);
   const [positions, setPositions] = useState<SubtitlePosition[]>([]);
   const [timeMs, setTimeMs] = useState(0);
   const [saving, setSaving] = useState(false);
@@ -114,7 +113,6 @@ export function Editor() {
 
   useEffect(() => {
     pendingRender.current = null;
-    setPreparedDub(null);
     setPreviewDub(false);
     loadedFor.current = ""; setVoiceDraft(null); setLogoDraft(null); setTimeDrafts({}); refresh();
   }, [refresh]);
@@ -146,12 +144,9 @@ export function Editor() {
       setError("Không tìm thấy bản MP4 vừa xuất. Hãy tải lại trang để kiểm tra.");
       return;
     }
-    if (pending.preview) {
-      setPreparedDub(job);
-      return;
-    }
+    if (pending.preview) return;
     downloadVideo(id, pending.kind);
-    setMsg("Đã xuất xong. Nếu trình duyệt chưa tải, bấm nút Tải MP4 bên dưới.");
+    setMsg("Đã xuất xong. Nếu trình duyệt chưa tải, bấm Tải MP4.");
   }, [id, job, running]);
 
   useEffect(() => {
@@ -198,13 +193,16 @@ export function Editor() {
   const dubAvailable = hasDub && !segmentsDirty && !logoDirty
     && !(job?.options.dub_layers?.subtitles && (positionDirty || placementDirty));
   const lastKind = job?.options.render_mode === "dub" ? "dub" : "mp4";
-  const downloads = job?.outputs?.filter((kind) => kind === "dub" ? dubAvailable : !dirty) ?? [];
-  const lastDownload = downloads.includes(lastKind) ? lastKind : downloads[0];
+  const downloads = job?.outputs ?? [];
+  const selectedKind = includeDub ? "dub" : "mp4";
+  const savedLayers = includeDub ? job?.options.dub_layers : job?.options.mp4_layers;
+  const canDownload = !!job && job.status !== "failed" && !dirty && downloads.includes(selectedKind)
+    && savedLayers?.subtitles === layers.subtitles && savedLayers.logo === layers.logo
+    && (!includeDub || (voice === job.options.dub_voice && background === job.options.dub_background
+      && backgroundVolume === job.options.dub_background_volume));
+  const hasExport = downloads.length > 0 || job?.options.mp4_layers || job?.options.dub_layers;
+  const lastDownload = canDownload ? selectedKind : downloads.includes(lastKind) ? lastKind : downloads[0];
   const playingDub = previewDub && dubAvailable;
-  const canReuseDub = preparedDub === job && job !== null && includeDub && dubAvailable && !dirty
-    && voice === job.options.dub_voice && background === job.options.dub_background
-    && backgroundVolume === job.options.dub_background_volume
-    && layers.subtitles === job.options.dub_layers?.subtitles && layers.logo === job.options.dub_layers.logo;
 
   async function listen() {
     setError("");
@@ -338,11 +336,12 @@ export function Editor() {
   }
 
   async function render(preview = false) {
-    if (!canExport || busy) return;
-    if (!preview && canReuseDub) {
-      downloadVideo(id, "dub");
+    if (busy) return;
+    if (!preview && canDownload) {
+      downloadVideo(id, selectedKind);
       return;
     }
+    if (!canExport) return;
     setExporting(true);
     setError("");
     try {
@@ -351,7 +350,6 @@ export function Editor() {
         ? api.dubJob(id, voice, background, backgroundVolume, !!job?.dub_cloud, layers)
         : api.renderJob(id, layers));
       pendingRender.current = { id, kind: includeDub ? "dub" : "mp4", preview };
-      setPreparedDub(null);
       setJob(queued);
       setPreviewDub(false);
       if (includeDub) { setVoiceDraft(null); setBackgroundDraft(null); setVolumeDraft(null); }
@@ -370,7 +368,6 @@ export function Editor() {
     try {
       const queued = await api.recognizeAgain(id, recognitionSource);
       loadedFor.current = "";
-      setPreparedDub(null);
       setPreviewDub(false);
       setDubLines({});
       setDubUsed(null);
@@ -519,8 +516,10 @@ export function Editor() {
                     onChange={(e) => { setIncludeLogo(e.target.checked); setPreviewDub(false); }} />
                     <Icon name="text" className="hidden size-4 sm:block" />Logo</label>
                 </fieldset>
-                <button data-testid="render-button" disabled={busy || !canExport} onClick={() => render()}
-                  className="btn-primary ml-auto py-2"><Icon name="download" className="size-4" />Xuất &amp; tải MP4</button>
+                <button data-testid="render-button" disabled={busy || (!canDownload && !canExport)} onClick={() => render()}
+                  className="btn-primary ml-auto py-2"><Icon name="download" className="size-4" />
+                  {canDownload ? "Tải MP4" : hasExport ? "Xuất lại & tải MP4" : "Xuất & tải MP4"}
+                </button>
                 {!logo && <p className="w-full text-xs text-slate-600">Nhập Logo chữ dưới video để bật logo.</p>}
                 {!hasTranslation && (includeSubs || includeDub) ? <p className="w-full text-xs text-slate-600">
                   Cần ít nhất một dòng tiếng Việt được bật để xuất phụ đề hoặc tạo lồng tiếng.
@@ -534,7 +533,8 @@ export function Editor() {
                   <div className="flex w-full flex-wrap items-center gap-2 text-xs">
                     <a data-testid={`download-${lastDownload}`} href={api.downloadUrl(id, lastDownload)}
                       className="inline-flex items-center gap-1.5 font-semibold text-emerald-700 hover:underline">
-                      <Icon name="download" className="size-4" />{downloadLabel(lastDownload, job.options)}</a>
+                      <Icon name="download" className="size-4" />{downloadLabel(lastDownload, job.options)}
+                      {!canDownload && " (bản đã xuất)"}</a>
                     {downloads.length > 1 && <Link to={`/jobs/${id}/details`} className="text-xs text-indigo-700 underline">
                       Xem các bản khác
                     </Link>}
@@ -572,7 +572,7 @@ export function Editor() {
                 )}
                 <div className="flex w-full flex-wrap items-center gap-2">
                   <button type="button" className="btn-secondary border-indigo-200 py-1.5 text-indigo-700"
-                    disabled={busy || !canExport || canReuseDub} onClick={() => render(true)}
+                    disabled={busy || !canExport || canDownload} onClick={() => render(true)}
                     title="Lưu bản nháp và tạo video lồng tiếng để nghe trước, không tự tải">
                     <Icon name="mic" className="size-4" />Tạo lồng tiếng
                   </button>
@@ -580,7 +580,7 @@ export function Editor() {
                     onClick={listen} title="Phát bản lồng tiếng đã tạo gần nhất">
                     <Icon name="volume" className="size-4" />Nghe thử
                   </button>
-                  {canReuseDub && <span role="status" className="text-emerald-700">Đã tạo xong · Sẵn sàng tải MP4</span>}
+                  {canDownload && <span role="status" className="text-emerald-700">Đã tạo xong · Sẵn sàng tải MP4</span>}
                 </div>
                 <p className="w-full text-xs font-normal text-slate-500">
                   {!job.dub_cloud && "VieNeu local · "}
